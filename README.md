@@ -541,8 +541,13 @@ I am not going to prove anything with screenshots — screenshots can be edited,
 
 | 渠道 / Channel | 值 / Value |
 |---|---|
+| QQ 群 / QQ group | `1080174640` |
 | QQ | `154031752` |
 | 微信 / WeChat | `XingCunWenChun` |
+
+进群请直接说明问题，别只发「在吗」。群里只聊这套形态本身，广告和拉人一律清退。
+
+State your question when you join — "you there?" gets ignored. The group is for this form factor only; ads and recruiting get removed.
 
 **范围 / Scope**：只讨论这套形态本身的技术问题——模块选择、chroot 挂载、看门狗写法、DSH 配置、跨品牌适配。
 

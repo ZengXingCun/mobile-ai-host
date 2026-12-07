@@ -102,16 +102,20 @@ The model gateway dropped streams. The AI traced the root cause: an upstream SSE
 
 The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:
 
-1. **非标准路径 / Non-standard path** — chroot 落在非默认目录，规避以路径签名为特征的完整性扫描（大量检测只扫已知位置）
-   The chroot lives at a non-default location, defeating path-signature integrity scans (most checks only look at known locations)
-2. **专用授权桥 / Dedicated authorization bridge** — root 授权经专用桥接组件完成，宿主层不暴露常规 su 二进制，授权面收敛到单一受控通道
-   Root authorization flows through a dedicated bridge component; no conventional su binary is exposed at the host layer, converging the authorization surface to one controlled channel
+1. **路径与模块解耦 / Data decoupled from the module dir** — 运行时数据不放在模块目录里，可独立备份、可多实例、升级不丢数据
+   Runtime data lives outside the module directory — independently backupable, multi-instance capable, survives upgrades
+2. **授权面收敛 / Narrowed authorization surface** — root 授权经专用桥接组件完成，宿主层不留通用 su 二进制，每次提权可审计
+   Root authorization flows through a dedicated bridge; no generic su binary on the host, every elevation auditable
 3. **服务化自启 / Service-mode autostart** — 宿主侧组件以系统服务形态常驻，开机自动拉起，不依赖任何用户手动操作
    Host-side components run as persistent system services, auto-started at boot, with zero manual user action
 
-效果：金融类 App 的完整性检测与 chroot 工作站**并存于同一台设备**——日常支付、扫码、银行 App 与 Ghidra 编译任务互不干扰。
+三项都先在工程上站得住：可备份、可审计、可复现。副作用是「环境基线不再是所有人默认的那一套」——部分以默认基线为锚点的应用，在这个环境下不再产生误判，于是日常应用与工作站**并存于同一台设备**，支付、扫码与 Ghidra 编译互不干扰。
 
-Result: banking-grade integrity checks and the chroot workstation **coexist on the same device** — daily payments, QR scans, banking apps and Ghidra builds don't interfere with each other.
+Each of the three stands on its own engineering merit: backupable, auditable, reproducible. The side effect is that the environment baseline is no longer the one everyone gets by default — apps that anchor on that baseline stop misjudging the device, so everyday apps and the workstation **share one phone**: payments, QR scans and Ghidra builds without interfering.
+
+详细做法见下文「组装流程细化」§4。
+
+See **Build notes §4** below for the procedures.
 
 ## 功耗实测 / Measured power profile
 
@@ -160,7 +164,7 @@ The full zero-to-one path (every step is public knowledge; the hard part is inte
    A standalone app manages start/stop/backup with live mount & namespace logs; boot autostart is one checkbox
    ![Ubuntu chroot manager app](docs/screenshots/02-ubuntu-chroot-manager.jpg)
 3. **宿主共存调优 / Host coexistence tuning** — 调整 chroot 存放路径、授权通道与自启方式三项（见上文「宿主共存设计」），使金融类完整性检测与工作站并存
-   Tune the three coexistence levers (non-standard path, dedicated auth bridge, service autostart — see above) so banking-grade integrity checks and the workstation coexist
+   Tune the three coexistence levers (separated data path, dedicated auth bridge, service autostart — see above) so everyday apps and the workstation coexist
 4. **虚拟屏调试 / Virtual display for testing** — 通过桥接模块的虚拟屏能力，把被调试 App 拉起在隔离副屏上观察与操作，主屏不被占用、痕迹留在虚拟环境内
    The bridge module's virtual-display capability runs target apps on an isolated secondary display for observation and control — the main display stays free, activity stays contained
    ![Web UI with virtual display monitor panel](docs/screenshots/04-web-ui-virtual-display.jpg)
@@ -210,6 +214,45 @@ If the plan involves root, kernel modules, mount tampering, and a resident watch
 - Walk the whole recovery chain on the spare phone once — flashing, fastboot, unbrick. A phone you can un-brick yourself is a spare phone; anything less is your daily driver with extra steps.
 - Never put anything you cannot lose on it: no primary account, not the sole second-factor device.
 - Write the recovery steps down before you start (unbrick package, fastboot commands, key combos). You will not be in the mood to search for them while staring at a black screen.
+
+**本文记录的机型 / The device documented here**
+
+| 项 / Item | 值 / Value |
+|---|---|
+| 型号 / Model | **一加 Ace 6T**（OnePlus Ace 6T） |
+| 定位 / Role | **备用机 / spare unit，专用测试机**，不承担日常通讯与支付 |
+| 系统 / OS | ColorOS（OPPO 系） |
+| root / Root | KernelSU 系（SukiSU 分支），内核级 |
+
+OnePlus Ace 6T, running ColorOS, rooted at kernel level via a KernelSU-derived manager. Kept strictly as a test unit — it carries no daily comms and no payment apps.
+
+**别的品牌要自己变通 / Other brands: adapt, don't copy**
+
+本文的实现细节绑定了 OPPO 系的三样东西。换牌子这三样都得换，不能照抄：
+
+The specifics here bind to three things that are OPPO-family. On another brand all three change — do not copy blind:
+
+| 能力 / Capability | OPPO 系（本文）/ OPPO family | 其他品牌 / Other brands |
+|---|---|---|
+| 状态栏胶囊 / status capsule | 流体云 / Fluid Cloud | 小米·红米＝焦点通知；vivo·iQOO＝原子通知；华为·荣耀＝实况窗；三星＝Now Bar。**API 各不相同，没有通用层** |
+| 模块管理器 / module manager | KernelSU 系（SukiSU / ReSukiSU / APatch 兼容） | Magisk 系命令相同但路径与 SELinux 策略有别；部分定制 ROM 禁用 `service.d` |
+| 自启时机 / autostart timing | 内核 `service.d` 早期执行 | 部分机型有额外的供应商服务覆盖顺序，需实测确认执行点 |
+
+Capsule APIs differ per vendor with no common layer (Xiaomi Focus Notifications, vivo Atomic Notifications, Honor Live Window, Samsung Now Bar). Root managers differ in path and SELinux policy. Some customized ROMs disable `service.d` entirely.
+
+**变通的基本方法 / How to adapt**
+
+不要找「通用教程」——不存在。按这个顺序自己在目标机上摸：
+
+1. **先确认能 root**：机型的内核是否开源、有没有现成的 GKI 或第三方内核。没有就别开始。
+2. **再确认胶囊能不能接管**：抓一次系统胶囊的通知结构，看目标 App 能否以第三方身份注册胶囊。接管不了就退回「磁贴 + Web 控制台」，少一个入口不影响主体。
+3. **最后确认自启**：`service.d` 不生效就换 `init.d` 等价物，或者用一个前台服务 App 兜底（代价是耗电与保活难度上升）。
+
+Do not hunt for a generic guide — there is none. Probe in this order on the target device: (1) can it be rooted at all (kernel source, existing GKI build); (2) can the capsule be taken over (inspect one capsule notification, test third-party registration — if not, drop to tile + web console, you lose one entry point, not the system); (3) does autostart work (`service.d` → `init.d` equivalent → foreground-service fallback, at the cost of battery and keep-alive complexity).
+
+**别为了「和本文一样」去折腾。** 磁贴能进控制台、浏览器能开 3080、关掉再开记得住上一次的决策——这三件成立，形态就成立了。胶囊是不是流体云、apk 叫什么名字，都不影响主体。
+
+**Do not contort the device to match this document.** Tile opens the console, browser reaches 3080, a new session remembers last week's decisions — those three working is the form factor. Whether the capsule is called Fluid Cloud, and what the APK is named, does not affect the core.
 
 ### 1. 宿主侧两个模块 / Two host-side modules
 
@@ -274,21 +317,121 @@ The second one matters far more than which model you pick. It decides whether to
 
 装完重启 `dsh --profile web`。判活方法：新会话的系统提示里应当出现运行时记忆快照段。没有就是掉线了。
 
-### 4. 宿主共存：原版 chroot 的可调项 / Coexistence tuning
+### 4. 宿主共存：部署层三项工程决策 / Coexistence tuning
 
 这是整套形态里最先撞到的墙。
 
-原版 Ubuntu Chroot 按「干净安装」设计，存放路径、挂载特征、授权方式都是通用形态。部分应用在启动时会做完整性校验，扫的正是这类通用特征，于是日常要用的应用可能与工作站互相干扰。
+原版 Ubuntu Chroot 按「干净安装」设计：一个固定路径、一套通用挂载、一个标准授权方式。这在单机实验里没问题，但在**当主力工作站用**的手机上会撞到两类冲突：
 
-处理思路是调整自己的部署形态，而不是改动那些应用本身。三个可调项：
+- **模块升级与数据归属**：数据压在模块目录里，模块一升级就被覆盖，备份也拎不出来
+- **完整性校验的商品应用**：不少应用把「已知路径 / 已知挂载特征 / 已知授权产物」当作环境基线，一旦发现基线之外的东西，直接拒绝启动
 
-1. **存放位置 / Storage path** — 把 chroot 根目录迁到非默认路径。多数校验只扫已知位置，路径一变，特征不再命中。
-2. **授权通道 / Authorization channel** — 原版在宿主层暴露常规 su 二进制。把 root 授权收敛到专用桥接组件，宿主层不留通用 su 入口，授权面收窄成单一受控通道。
-3. **自启形态 / Autostart form** — 宿主侧组件以系统服务形态常驻，开机自动拉起，不依赖用户手动操作。
+冲突的另一半也不是「应用在找麻烦」——它们只是按自己那套基线判断环境。能改的只有自己这边。
 
-三项改动量都不大，但需要清楚自己在改什么。**后果自负：部分应用的行为不保证，出问题自己回退。**
+The stock Ubuntu Chroot module is built for a clean install: one fixed path, one generic mount set, one standard authorization route. Fine for a single-machine experiment. Once the phone is a **working station**, two conflicts appear:
 
-All three are small edits, but know what you are editing. **You own the consequences:** some apps' behavior is not guaranteed, and rolling back is on you.
+- **Module upgrades vs. data ownership** — data sits inside the module directory and gets overwritten on upgrade; backups cannot be separated out
+- **Commodity apps with integrity baselines** — many apps treat "known path / known mount signature / known authorization artifact" as the environment baseline, and refuse to start when the baseline does not match
+
+The other half is not "apps being hostile" — they judge by their own baseline. The only side you can change is yours.
+
+三项决策，每项都先讲工程理由，再讲怎么做。
+
+Three decisions. Each starts with the engineering reason, then the procedure.
+
+#### 4.1 部署路径与模块目录解耦 / Decouple data from the module directory
+
+**理由**：模块目录属于「代码」，`rootfs` 属于「数据」。两者放一起，升级即丢数据，备份必须整包拷贝，多实例更不可能。把它拆开是可维护性的基本要求。
+
+**The reason**: the module directory is code; `rootfs` is data. Bundling them means upgrades destroy data, backups require whole-module copies, and multiple instances become impossible. Separating them is baseline maintainability.
+
+```sh
+# 1) 停服务（先停 chroot，再停守护，避免守护把 chroot 拉回来）
+#    stop chroot first, then the watchdog, or it will restart the chroot
+<module-manager> stop            # 或面板里点停止
+kill -TERM "$(cat /data/adb/service.d/.gw99/../../../run/watchdog.pid 2>/dev/null)" 2>/dev/null
+
+# 2) 迁移 rootfs（保留权限与属主）
+mkdir -p /data/ws
+mv /data/adb/ubuntu-chroot/rootfs /data/ws/rootfs
+
+# 3) 改所有硬编码该路径的地方——这一步最容易漏
+grep -rn "ubuntu-chroot/rootfs" /data/adb/service.d /data/adb/modules 2>/dev/null
+
+# 4) 起服务，确认挂载点指向新路径
+<module-manager> start
+mount | grep /data/ws/rootfs
+```
+
+**最容易漏的是第 3 步。** 路径不只在模块自己的 `chroot.sh` 里，看门狗、自启脚本、备份脚本可能各自硬编码了一份。改之前先 `grep -rn` 全量扫一遍，一处不改就是「服务起得来但一半功能是死的」。
+
+**Step 3 is the one people skip.** The path is not only in the module's own `chroot.sh` — watchdogs, autostart scripts and backup scripts each hardcode their own copy. `grep -rn` the whole thing before moving. Miss one and the service comes up with half its features dead.
+
+**顺带的结果**：迁移之后，运行时数据不再位于「所有人都会装在那里」的默认位置。这不是额外手段，是路径解耦的自然产物——你本来就要挪，副作用是顺带的。
+
+**A side effect, not a technique**: after the move, runtime data no longer sits at the one location everyone installs to. You were moving it anyway for maintainability; the baseline mismatch simply stops happening as a consequence.
+
+**回滚**：`mv` 回去，改回路径，重启。整个过程无状态，随时可逆。
+
+**Rollback**: `mv` it back, restore the paths, restart. Stateless, reversible at any point.
+
+#### 4.2 授权面收敛 / Narrow the authorization surface
+
+**理由**：宿主层放一个通用 `su` 二进制，等于给全机任意进程开了一个无审计的 root 入口——任何拿到该二进制的 App 都能提权，你事后也查不到是谁提的。换成专用桥接组件后，授权面收敛到单一通道，每次提权可落日志、可限调用方、可随时关闭。这是最小权限原则的标准做法。
+
+**The reason**: a generic `su` binary on the host is an unaudited root entry point for every process on the device — any app that finds it can elevate, and you cannot reconstruct who did. Replace it with a dedicated bridge and the authorization surface collapses to one channel: loggable, attributable, and switchable. This is ordinary least-privilege.
+
+设计要点 / Design points:
+
+| 要点 / Point | 做法 / How |
+|---|---|
+| 单一入口 / single entry | 只有桥接服务能提权，PATH 里不存在通用 `su` / only the bridge elevates; no generic `su` on PATH |
+| 调用方可信 / caller trust | 桥接按包名/签名白名单校验调用方 / bridge validates caller by package name + signature |
+| 全量审计 / full audit | 每条提权记录时间、调用方、命令、结果 / timestamp, caller, command, result per call |
+| 可关闭 / kill switch | 一个开关立刻切断全部提权，不需要卸载 / one switch cuts all elevation, no uninstall needed |
+| 能力最小 / least capability | 只暴露需要的动作（执行命令 / 读写文件），不暴露完整 shell / expose only needed actions, not a full shell |
+
+实现上通常是：一个常驻服务持有 root，通过本地 socket 或 HTTP 只监听 `127.0.0.1`，客户端用它替代 `su -c`。桥接服务本身由 §4.3 的服务注册方式常驻。
+
+In practice: a resident service holds root and listens on a local socket or `127.0.0.1` only; clients call it instead of `su -c`. The bridge itself is kept alive the same way as §4.3.
+
+**注意**：桥接服务的白名单是安全边界，不是便利设置。别为了方便把「任何调用方都放行」打开——那等于把刚收窄的授权面又还回去了。
+
+**Note**: the bridge's allowlist is a security boundary, not a convenience setting. Opening it to "any caller" hands back the entire surface you just narrowed.
+
+#### 4.3 服务化自启 / Service-mode autostart
+
+**理由**：靠用户手动点、靠 App 前台保活、靠「定时重启」都不算自启——重启一次就全没了。内核的 service 目录是最早执行且不依赖任何 App 的机制。
+
+**The reason**: manual taps, foreground keep-alive and "restart every N minutes" are not autostart — one reboot clears all of it. The kernel's service directory runs earliest and depends on no app.
+
+```sh
+# 脚本放这里，开机由 init 直接执行，不需要任何 App 参与
+/data/adb/service.d/<your-name>.sh
+chmod 755 /data/adb/service.d/<your-name>.sh
+```
+
+三条硬要求 / Three hard requirements:
+
+1. **必须幂等**——先判活再启动。开机时可能已经有一份在跑（用户手动起的、上次没退干净的），无脑再拉一份就是双实例互抢端口。
+2. **必须能自己等**——开机瞬间 chroot 还没挂好，脚本要轮询等就绪，不能 `sleep 5` 赌时间。
+3. **必须自己写日志并轮转**——无人值守跑一个月，日志能把分区写满。
+
+1. **Idempotent** — check liveness, then start. Something may already be running (started by hand, or a survivor from last boot); blindly starting another gives you two instances fighting for the port.
+2. **Self-waiting** — the chroot is not mounted yet at boot. Poll for readiness; never `sleep 5` and hope.
+3. **Self-logging with rotation** — a month unattended will fill the partition.
+
+**服务目录的坑**：`service.d` 只执行**顶层**的 `*.sh`，子目录里的脚本不会被执行。把脚本放在子目录里，看起来整整齐齐，实际一次都没跑过。要么放顶层，要么在顶层留一个转发脚本。
+
+**Directory gotcha**: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run. A tidy subdirectory layout is a tidy way to never start. Put it at the top level, or leave a forwarder there.
+
+**三项的先后顺序**：先做 4.1（路径），再做 4.3（自启），最后做 4.2（授权）。顺序反了会很痛苦——授权面收窄之后，你会发现自己没有一条可用通道去改前两项。
+
+**Order matters**: 4.1 (path), then 4.3 (autostart), finally 4.2 (authorization). Reverse it and you will find yourself with no usable channel to edit the first two.
+
+**后果自负。** 这三项改的是系统启动链路和授权链路，出错的表现是「开不了机」或「什么都起不来」。改之前备份、改之后逐项验证，别三项一起上。
+
+**You own the consequences.** These three touch the boot chain and the authorization chain; the failure mode is "does not boot" or "nothing starts". Back up first, verify each step, and do not change all three at once.
 
 ### 5. 守护进程的真实写法 / Writing the watchdog
 
@@ -304,7 +447,7 @@ Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`
 
 **Single-instance lock via `mkdir`, never a pidfile.** A stale pidfile survives reboot; the PID gets reused; `kill -0` succeeds; the next instance concludes "already running" and exits — leaving nothing watching anything. `mkdir` is atomic: exactly one process can create it. When seizing an expired lock, the `trap` must remove only your own lock, or the old instance deletes the new instance's lock and a third one walks in. Three concurrent watchdogs have actually happened, each spawning its own services.
 
-**判活不要裸跑 `pgrep -f`。** 命令行会匹配到自己的 `pgrep` 进程。读 `/proc/$pid/cmdline` 判断，或用 `[b]in/watchdog.sh` 这种方括号写法规避自匹配。
+**判活不要裸跑 `pgrep -f`。** 命令行会匹配到自己的 `pgrep` 进程。读 `/proc/$pid/cmdline` 判断，或用 `[b]in/watchdog.sh` 这种方括号写法避免自匹配。
 
 **Never run bare `pgrep -f` for liveness.** The pattern matches its own process. Read `/proc/$pid/cmdline`, or use the `[b]in/watchdog.sh` bracket trick to dodge self-matching.
 

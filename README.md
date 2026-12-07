@@ -267,13 +267,13 @@ This layer needs two components, with non-overlapping jobs:
 
 包名是 `com.agent.mobileuse`，模块文件名是 `agent_mobile_use_0.8.6_fluidcloud`。你在模块管理器里看到的目录名取决于打包者——本机被改成 `harness_fluid_cloud_unified`；看门狗脚本里的 `MODDIR` 要跟着改，否则模板回填会失效。
 
-The package name is `com.agent.mobileuse`. The module directory name you see in the manager depends on whoever packaged it — on this device it is `harness_fluid_cloud_unified`.
+The package name is `com.agent.mobileuse`; the module file is `agent_mobile_use_0.8.6_fluidcloud`. The directory name you see in the manager depends on whoever packaged it — on this device it was renamed to `harness_fluid_cloud_unified`, so `MODDIR` in the watchdog script must follow it or template restoration silently fails.
 
 三条入口 / Three entry points:
 
-- **快捷磁贴 / Quick-setting tile** — 下拉控制中心点一下直接进控制台
-- **状态栏胶囊 / Status-bar capsule** — 常驻显示服务状态，点开即进；AI 干活时浮出可翻页的回复卡
-- **虚拟屏 / Virtual display** — AI 在隔离副屏上操作目标 App，主屏不被占用
+- **快捷磁贴 / Quick-setting tile** — 下拉控制中心点一下直接进控制台 / one tap in the control centre opens the console
+- **状态栏胶囊 / Status-bar capsule** — 常驻显示服务状态，点开即进；AI 干活时浮出可翻页的回复卡 / persistent status, tap to open; a paged reply card surfaces while the agent works
+- **虚拟屏 / Virtual display** — AI 在隔离副屏上操作目标 App，主屏不被占用 / the agent drives target apps on an isolated secondary display; your main screen stays yours
 
 **两者必须一起装、一起开机自启。** chroot 管用户态，安卓壳管入口与拉起时序，谁缺了另一边都是残的。
 
@@ -461,12 +461,12 @@ Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`
 
 ### 6. 验收清单 / Acceptance checklist
 
-- 快捷磁贴一键进控制台，胶囊显示服务状态
-- 手机浏览器开 `127.0.0.1:3080` 能进，不反复鉴权
-- 关掉再开新会话，能取回上一次的决定
-- 日常应用与 chroot 内编译任务同机共存，互不打断
-- 合屏十分钟，待机回到毫瓦级
-- 拔电重启，全链路自己起来，不需要手动点任何东西
+- 快捷磁贴一键进控制台，胶囊显示服务状态 / the tile opens the console in one tap; the capsule shows service state
+- 手机浏览器开 `127.0.0.1:3080` 能进，不反复鉴权 / the phone browser reaches `127.0.0.1:3080` without re-authenticating
+- 关掉再开新会话，能取回上一次的决定 / close it, open a new session, and last week's decisions come back
+- 日常应用与 chroot 内编译任务同机共存，互不打断 / everyday apps and in-chroot builds coexist without interrupting each other
+- 合屏十分钟，待机回到毫瓦级 / ten minutes screen-off drops back to milliwatt idle
+- 拔电重启，全链路自己起来，不需要手动点任何东西 / unplug, reboot, and the whole chain comes up with no manual taps
 
 ---
 ## FAQ

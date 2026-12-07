@@ -166,21 +166,241 @@ This is the zero-to-one executable path: from flashing the first module to the f
 ### The order matters
 
 ```
-Step 0  spare phone + rehearsed recovery chain
-Step 1  host module: the chroot container
-Step 2  inside chroot: Node.js 22
-Step 3  inside chroot: DSH itself
-Step 4  DSH plugins: local no-auth → memory
-Step 5  host module: AI Mobile Use (tile + capsule + virtual display)
-Step 6  autostart: chain the above into boot
-Step 7  coexistence tuning (see §4 below)
-Step 8  acceptance checklist
+Step 0    spare phone + rehearsed recovery chain
+Step 0.5  network reachability test (switch sources or go offline if it fails)
+Step 1    host module: the chroot container
+Step 2    inside chroot: Node.js 22
+Step 3    inside chroot: DSH itself
+Step 4    DSH plugins: local no-auth → memory
+Step 5    host module: AI Mobile Use (tile + capsule + virtual display)
+Step 6    autostart: chain the above into boot
+Step 7    coexistence tuning (see §4 below)
+Step 8    acceptance checklist
 ```
 
 **Why this order**: steps 1–4 touch only the inside of the chroot — mistakes there leave the host untouched and can be wiped wholesale. From step 5 you start touching host-side services and entry points, where mistakes affect the whole device. **Layer the risk: do the easily-reversible part first.**
 
 ---
 
+### Prerequisite · network and dependency sources
+
+**Read this before step 1.** Deployment pulls from three kinds of hosts, and reachability varies enormously between networks — the same command that takes ten seconds on one machine can time out on another. Establish that you can fetch before you install.
+
+| What | Default | Used for |
+|---|---|---|
+| Node.js binary | `nodejs.org/dist` | step 2 |
+| DSH and plugins | `registry.npmjs.org` | steps 3–4 |
+| Module repos and Releases | `github.com` | steps 1, 5 |
+
+**Test first, don't guess**
+
+```sh
+for u in https://nodejs.org/dist/ https://registry.npmjs.org/ https://github.com; do
+  printf "%-32s " "$u"
+  curl -s -o /dev/null -m 10 -w "%{http_code} %{time_total}s\n" "$u"
+done
+```
+
+How to read it:
+
+- **`200` under 2 s** — direct is fine, use default
+- **`200` over 10 s** — works but slow; switch mirrors or you will hit timeouts mid-install
+- **`000` or timeout** — unreachable here, switch that source
+- They do **not** need to all work; swap only the ones that fail
+
+---
+
+#### Node.js mirrors
+
+Official host unreachable or slow? Use a mirror. These are public mirrors carrying verbatim copies of the official Node release files:
+
+| Mirror | Base URL |
+|---|---|
+| Aliyun | `https://mirrors.aliyun.com/nodejs-release/` |
+| Huawei Cloud | `https://mirrors.huaweicloud.com/nodejs/` |
+| Tencent Cloud | `https://mirrors.cloud.tencent.com/nodejs-release/` |
+| Tsinghua TUNA | `https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/` |
+| npmmirror | `https://npmmirror.com/mirrors/node/` |
+
+Replace the whole prefix with the mirror base; keep the path and filename identical.
+
+**`curl` must carry `-L`.** Some mirrors (npmmirror among them) answer with a 302 to the real asset; without `-L` you get a few-hundred-byte redirect page, and extraction later fails with "not a valid xz file" — an error that points nowhere near the actual cause.
+
+```sh
+curl -fL -o node.tar.xz "https://<mirror-base>/v22.19.0/node-v22.19.0-linux-arm64.tar.xz"
+```
+
+**Mirror speeds vary several-fold** — do not just take the first one in the list. Measure all of them at the same moment and pick the fastest:
+
+```sh
+for b in https://mirrors.aliyun.com/nodejs-release \
+         https://mirrors.huaweicloud.com/nodejs \
+         https://mirrors.cloud.tencent.com/nodejs-release \
+         https://mirrors.tuna.tsinghua.edu.cn/nodejs-release; do
+  printf "%-56s " "$b"
+  curl -s -o /dev/null -m 8 -w "%{http_code} %{time_total}s\n" \
+    "$b/v22.19.0/node-v22.19.0-linux-arm64.tar.xz" --range 0-100000
+done
+```
+
+The test fetches only the first 100 KB (`--range`), so it answers in seconds without burning bandwidth. With `--range` the expected status is **`206`** (partial content), not `200`; `206` plus a low time means a healthy mirror.
+
+Reference values at the time of writing: all four answered the first 100 KB in 0.2–0.5 s, while the full 30 MB took 6–11 s — **a fast first packet does not mean a fast whole file**, so watch both numbers.
+
+```sh
+# official
+https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+# mirror (TUNA example)
+https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+```
+
+**Always verify after downloading.** Mirrors can lag or be mis-synced; the hash is the cheapest check:
+
+```sh
+curl -fsSL https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/SHASUMS256.txt -o SHASUMS256.txt
+grep "linux-arm64.tar.xz" SHASUMS256.txt
+sha256sum node-v22.19.0-linux-arm64.tar.xz
+```
+
+The two hashes must match character for character. Mismatch: re-download; still mismatched: switch mirrors. Do not proceed with a binary you are unsure of.
+
+---
+
+#### npm: switching registry
+
+`npm i -g @deepseek-ai/dsh` uses `registry.npmjs.org`. If that is slow or blocked, point npm at a faster public registry:
+
+```sh
+# one-off, this command only
+npm i -g @deepseek-ai/dsh --registry=https://registry.npmmirror.com
+
+# or set globally
+npm config set registry https://registry.npmmirror.com
+```
+
+Check what is in effect:
+
+```sh
+npm config get registry
+```
+
+**Switch back to the official registry afterwards** — otherwise every later npm operation goes through the mirror and can lag upstream:
+
+```sh
+npm config set registry https://registry.npmjs.org
+```
+
+**Mirror mode must cover `npx` and `dsh plugin add` too**, or you get the half-installed state where the package is in place but plugins will not fetch:
+
+```sh
+export npm_config_registry=https://registry.npmmirror.com
+dsh plugin add dsh-mnemon
+unset npm_config_registry
+```
+
+---
+
+#### GitHub module downloads
+
+Module zips live under Releases. Download speed varies wildly by network; the usual symptom is **the page loads fine while the file crawls at tens of KB/s**.
+
+Order of attempts:
+
+1. **Try another time** — speed varies a lot by hour; a retry later often just works
+2. **Use the direct Release asset URL** rather than the web download button
+3. **Fetch on a reachable machine, then transfer** — next section
+4. Still failing means a persistent path problem; **finish the install offline** and move on
+
+---
+
+#### Offline deployment
+
+The most reliable path, and the **only one that does not depend on the phone's network at all**. Use it when the phone has no usable internet, metered data, or repeated timeouts.
+
+Approach: fetch all three on a connected machine, push them to the phone in one go.
+
+**On a connected machine:**
+
+```sh
+mkdir ai-host-offline && cd ai-host-offline
+
+# 1) Node.js binary + checksum list
+curl -fLO https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+curl -fLO https://nodejs.org/dist/v22.19.0/SHASUMS256.txt
+sha256sum -c --ignore-missing SHASUMS256.txt
+
+# 2) DSH as a tarball, so the phone does not resolve the dependency tree
+npm pack @deepseek-ai/dsh
+```
+
+**Push to the phone:**
+
+```sh
+adb push ai-host-offline /data/local/tmp/
+```
+
+Or copy via a file manager to `/sdcard/Download/` and reach it from inside the chroot — this setup bind-mounts `/sdcard` into the chroot, so both sides see it.
+
+**Install on the phone:**
+
+```sh
+mkdir -p /opt && tar -xJf /data/local/tmp/ai-host-offline/node-v22.19.0-linux-arm64.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+
+npm i -g --offline /data/local/tmp/ai-host-offline/deepseek-ai-dsh-*.tgz
+```
+
+**Two caveats for the offline path:**
+
+- `npm pack` produces a tarball of **that package only**, not its dependency tree. Pack the dependencies too, or copy the whole `node_modules` over.
+- The offline install is **the version you packed that day**. Upgrading means repeating the download. That is exactly why online is preferable when it works.
+
+---
+
+#### Other things that stall
+
+**Clock skew breaks HTTPS outright.** Certificate validation depends on system time; a freshly booted chroot can be off, and the symptom is "every https request fails for no reason":
+
+```sh
+date -u                          # check current UTC
+```
+
+**Plan for multiples, not for the download sizes.** rootfs extraction + Node + npm cache + DSH dependencies use far more than the file sizes suggest:
+
+```sh
+df -h /data /opt
+```
+
+Keep **at least 2 GB** free. The usual symptom of a full disk is a mid-extraction failure whose message does not mention the disk.
+
+**Plug in for anything compile-like.** Installing dependencies, extracting large trees and first-run indexing all draw sustained power; a mid-way power loss can leave a half-written directory.
+
+**SELinux and mount permissions**: the bind-mounted `/sdcard` inside a chroot can have unexpected permissions, showing up as "the file is there but unreadable":
+
+```sh
+ls -ld /sdcard /data/local/tmp
+id
+```
+
+When in doubt, stage temporary files in `/data/local/tmp` (writable on the host and reachable from the chroot) rather than relying on `/sdcard`.
+
+**npm's cache quietly eats gigabytes.** Clear it when space is tight — but **never mid-install**:
+
+```sh
+npm cache clean --force          # only after everything is installed
+du -sh ~/.npm
+```
+
+---
+
+#### Three-line summary
+
+1. **Run the reachability test first**; swap only the source that fails
+2. **Verify hashes whenever you switch mirrors** — convenience is not worth an unverified binary
+3. **Go offline when installs keep failing** — splitting download from install beats fighting timeouts
+
+---
 ### Step 1 · the chroot container module
 
 **What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android) (module id `auto_ubuntu`, ships an Ubuntu 26.04 ARM64 rootfs).

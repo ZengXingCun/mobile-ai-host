@@ -199,15 +199,16 @@ This is the zero-to-one executable path: from flashing the first module to the f
 ### 순서가 중요합니다 / The order matters
 
 ```
-0단계  예비 기기 + 복구 경로 연습
-1단계  호스트 모듈: chroot 컨테이너
-2단계  chroot 내부: Node.js 22
-3단계  chroot 내부: DSH 본체
-4단계  DSH 플러그인: 로컬 인증 생략 → 메모리
-5단계  호스트 모듈: AI Mobile Use (타일 + 캡슐 + 가상 디스플레이)
-6단계  자동 기동: 위를 부팅 시점에 연결
-7단계  공존 조정 (아래 §4)
-8단계  수용 체크리스트
+0단계    예비 기기 + 복구 경로 연습
+0.5단계  네트워크 도달성 자체 측정 (안 되면 미러／오프라인)
+1단계    호스트 모듈: chroot 컨테이너
+2단계    chroot 내부: Node.js 22
+3단계    chroot 내부: DSH 본체
+4단계    DSH 플러그인: 로컬 인증 생략 → 메모리
+5단계    호스트 모듈: AI Mobile Use (타일 + 캡슐 + 가상 디스플레이)
+6단계    자동 기동: 위를 부팅 시점에 연결
+7단계    공존 조정 (아래 §4)
+8단계    수용 체크리스트
 ```
 
 **왜 이 순서인가**: 1~4단계는 chroot 내부만 건드립니다. 실패해도 호스트는 무사하고, 통째로 지우고 다시 할 수 있습니다. 5단계부터 호스트 측 서비스와 진입점을 건드리므로 실패가 기기 전체에 미칩니다. **위험을 층으로 나누고, 되돌리기 쉬운 것부터 합니다.**
@@ -216,6 +217,225 @@ This is the zero-to-one executable path: from flashing the first module to the f
 
 ---
 
+### 사전 준비 · 네트워크와 의존성 확보 / Prerequisite · network and dependency sources
+
+**이 절은 1단계보다 먼저 읽으세요.** 배포 과정에서는 세 종류의 호스트에서 파일을 받습니다. 도달성은 네트워크 환경에 따라 크게 달라서, 같은 명령이 어떤 곳에서는 10초, 다른 곳에서는 몇 분 타임아웃이 됩니다. 설치 전에 받을 수 있는지부터 확인하세요.
+
+| 받는 것 / What | 기본 주소 / Default | 용도 / Used for |
+|---|---|---|
+| Node.js 바이너리 | `nodejs.org/dist` | 2단계 |
+| DSH 및 플러그인 | `registry.npmjs.org` | 3~4단계 |
+| 모듈과 Releases | `github.com` | 1·5단계 |
+
+**먼저 자체 측정, 추측 금지**
+
+```sh
+for u in https://nodejs.org/dist/ https://registry.npmjs.org/ https://github.com; do
+  printf "%-32s " "$u"
+  curl -s -o /dev/null -m 10 -w "%{http_code} %{time_total}s\n" "$u"
+done
+```
+
+읽는 법:
+
+- **`200` + 2초 미만** — 직결 가능. 기본 주소로 진행
+- **`200` + 10초 초과** — 통하지만 느림. 미러로 바꾸지 않으면 설치 중 타임아웃이 납니다
+- **`000` 또는 타임아웃** — 이 환경에서 도달 불가. 해당 계통만 교체
+- **셋 다 통할 필요는 없습니다.** 실패한 것만 바꾸세요
+
+---
+
+#### Node.js: 미러 / Node.js mirrors
+
+공식 주소가 느리거나 막히면 동일 내용 미러를 씁니다. 모두 Node 공식 배포 파일을 그대로 복제하는 공개 미러입니다.
+
+| 미러 / Mirror | 베이스 URL / Base URL |
+|---|---|
+| Aliyun | `https://mirrors.aliyun.com/nodejs-release/` |
+| Huawei Cloud | `https://mirrors.huaweicloud.com/nodejs/` |
+| Tencent Cloud | `https://mirrors.cloud.tencent.com/nodejs-release/` |
+| Tsinghua TUNA | `https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/` |
+| npmmirror | `https://npmmirror.com/mirrors/node/` |
+
+사용법: 공식 URL의 접두부를 통째로 미러 베이스로 바꾸고, 경로와 파일명은 그대로 유지합니다.
+
+**`curl`에는 `-L`이 필수입니다.** 일부 미러(npmmirror 등)는 실제 파일로 302를 반환합니다. `-L`을 빼면 수백 바이트짜리 리다이렉트 페이지만 받고, 나중에 압축 해제에서 "유효한 xz 파일이 아님"으로 실패합니다 — 이 오류는 진짜 원인을 가리키지 않습니다.
+
+```sh
+curl -fL -o node.tar.xz "https://<미러 베이스>/v22.19.0/node-v22.19.0-linux-arm64.tar.xz"
+```
+
+**미러 간 속도 차이는 몇 배에 이릅니다.** 목록의 첫 번째를 그냥 쓰지 말고, 같은 시각에 재서 가장 빠른 것을 고르세요.
+
+```sh
+for b in https://mirrors.aliyun.com/nodejs-release \
+         https://mirrors.huaweicloud.com/nodejs \
+         https://mirrors.cloud.tencent.com/nodejs-release \
+         https://mirrors.tuna.tsinghua.edu.cn/nodejs-release; do
+  printf "%-56s " "$b"
+  curl -s -o /dev/null -m 8 -w "%{http_code} %{time_total}s\n" \
+    "$b/v22.19.0/node-v22.19.0-linux-arm64.tar.xz" --range 0-100000
+done
+```
+
+앞 100 KB만 받으므로(`--range`) 몇 초 만에 결과가 나오고 트래픽도 아끼게 됩니다. `--range` 요청의 기대 상태 코드는 **`206`**(부분 콘텐츠)이며 `200`이 아닙니다. `206`에 시간이 짧으면 좋은 미러입니다.
+
+작성 시점 참고값: 네 미러 모두 첫 100 KB를 0.2~0.5초에 반환했고, 30 MB 전체는 6~11초 걸렸습니다 — **첫 패킷이 빠르다고 전체가 빠른 것은 아닙니다.** 두 지표를 함께 보세요.
+
+```sh
+# 공식 / official
+https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+# 미러 (칭화 예) / mirror (TUNA example)
+https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+```
+
+**다운로드 후 반드시 검증하세요.** 미러는 늦거나 잘못 동기화될 수 있고, 해시가 가장 저렴한 확인 수단입니다.
+
+```sh
+curl -fsSL https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/SHASUMS256.txt -o SHASUMS256.txt
+grep "linux-arm64.tar.xz" SHASUMS256.txt
+sha256sum node-v22.19.0-linux-arm64.tar.xz
+```
+
+두 해시는 **한 글자도 다르지 않아야** 합니다. 다르면 재다운로드, 그래도 다르면 미러를 바꾸세요. 불확실한 바이너리를 들고 진행하지 마세요.
+
+---
+
+#### npm: 레지스트리 전환 / npm: switching registry
+
+`npm i -g @deepseek-ai/dsh`는 기본으로 `registry.npmjs.org`를 씁니다. 느리거나 막히면 응답이 빠른 공개 레지스트리로 돌립니다.
+
+```sh
+# 일회성 (이 명령만) / one-off
+npm i -g @deepseek-ai/dsh --registry=https://registry.npmmirror.com
+
+# 또는 전역 설정 / or global
+npm config set registry https://registry.npmmirror.com
+```
+
+현재 값 확인 / check:
+
+```sh
+npm config get registry
+```
+
+**설치가 끝나면 공식으로 되돌리길 권합니다.** 그러지 않으면 이후 모든 npm 작업이 미러를 거치고, 상류보다 버전이 늦을 수 있습니다.
+
+```sh
+npm config set registry https://registry.npmjs.org
+```
+
+**미러 운영은 `npx`와 `dsh plugin add`에도 적용해야 합니다.** 아니면 "패키지는 깔렸는데 플러그인을 못 받는" 반쯤 설치된 상태가 됩니다.
+
+```sh
+export npm_config_registry=https://registry.npmmirror.com
+dsh plugin add dsh-mnemon
+unset npm_config_registry
+```
+
+---
+
+#### GitHub: 모듈 다운로드 / GitHub module downloads
+
+모듈 zip은 Releases에 있습니다. 속도는 환경차가 커서, 전형적인 증상은 **페이지는 열리는데 파일이 수십 KB/s로만 진행**되는 것입니다.
+
+시도 순서:
+
+1. **시간을 바꿔 본다** — 같은 파일도 시간대에 따라 크게 다릅니다
+2. **Releases 직링크를 쓴다** (웹 버튼 대신)
+3. **도달 가능한 환경에서 받아 기기로 옮긴다** — 다음 절
+4. 그래도 안 되면 경로 자체의 문제입니다. **오프라인으로 끝까지 설치**하고 여기서 멈추지 마세요
+
+---
+
+#### 오프라인 배포 / Offline deployment
+
+가장 확실한 방법이며, **스마트폰 네트워크에 전혀 의존하지 않는 유일한 방법**입니다. 폰에 외부망이 없거나, 데이터가 제한적이거나, 반복 타임아웃이 날 때 씁니다.
+
+방식: 네트워크가 되는 기계에서 셋을 모두 받아 한 번에 기기로 보냅니다.
+
+**도달 가능한 기계에서 / On a connected machine:**
+
+```sh
+mkdir ai-host-offline && cd ai-host-offline
+
+# 1) Node.js 바이너리 + 체크섬
+curl -fLO https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+curl -fLO https://nodejs.org/dist/v22.19.0/SHASUMS256.txt
+sha256sum -c --ignore-missing SHASUMS256.txt
+
+# 2) DSH를 tgz로 (기기에서 의존성 해석을 하지 않게)
+npm pack @deepseek-ai/dsh
+```
+
+**기기로 보내기 / push to the phone:**
+
+```sh
+adb push ai-host-offline /data/local/tmp/
+```
+
+또는 파일 관리자로 `/sdcard/Download/`에 두고 chroot 안에서 접근합니다 — 이 기기의 chroot는 `/sdcard`를 내부에 bind 해서 양쪽에서 보입니다.
+
+**기기에서 설치 / install on the phone:**
+
+```sh
+mkdir -p /opt && tar -xJf /data/local/tmp/ai-host-offline/node-v22.19.0-linux-arm64.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+
+npm i -g --offline /data/local/tmp/ai-host-offline/deepseek-ai-dsh-*.tgz
+```
+
+**오프라인 방식의 두 가지 주의점:**
+
+- `npm pack`의 tgz는 **해당 패키지 단독**이며 의존성 트리는 포함하지 않습니다. 의존성도 함께 pack 하거나 `node_modules`째로 가져오세요
+- 오프라인 설치는 **그날 묶은 버전**입니다. 업그레이드하려면 같은 과정을 다시 밟아야 합니다. 온라인이 되면 온라인이 편한 이유가 이것입니다
+
+---
+
+#### 그 밖에 막히기 쉬운 지점 / Other things that stall
+
+**시각 오차는 HTTPS를 즉시 깨뜨립니다.** 인증서 검증은 시스템 시각에 의존하고, 갓 뜬 chroot는 어긋나 있을 수 있습니다. 증상은 "https가 이유 없이 전부 실패".
+
+```sh
+date -u                          # 현재 UTC 확인
+```
+
+**용량은 배수로 잡으세요.** rootfs 전개 + Node + npm 캐시 + DSH 의존성은 다운로드 용량을 훨씬 넘습니다.
+
+```sh
+df -h /data /opt
+```
+
+**최소 2 GB**는 비워 두세요. 용량 부족의 전형적 증상은 "전개 도중 실패"이고, 메시지가 디스크를 가리키지 않습니다.
+
+**컴파일 성격의 작업은 전원을 꽂고 하세요.** 의존성 설치·대용량 전개·최초 인덱싱은 전력을 계속 쓰고, 중간에 꺼지면 반쯤 쓰인 디렉터리가 남습니다.
+
+**SELinux와 마운트 권한**: chroot 안의 `/sdcard` 바인드는 예상 밖 권한이 되기 쉽고, "파일은 있는데 읽히지 않는다"로 나타납니다.
+
+```sh
+ls -ld /sdcard /data/local/tmp
+id
+```
+
+애매하면 임시 파일은 `/sdcard` 대신 `/data/local/tmp`(호스트에서도 쓰고 chroot에서도 닿음)에 두세요.
+
+**npm 캐시는 조용히 몇 GB를 먹습니다.** 용량이 빠듯하면 지워도 되지만, **설치 도중에는 절대 지우지 마세요**.
+
+```sh
+npm cache clean --force          # 모든 설치가 끝난 뒤에만
+du -sh ~/.npm
+```
+
+---
+
+#### 세 줄 요약 / Three-line summary
+
+1. **먼저 도달성을 자체 측정**하고, 실패한 계통만 교체한다 (전체를 바꾸지 않는다)
+2. **미러를 쓰면 반드시 해시 검증**. 편의를 위해 불확실한 바이너리를 들이지 않는다
+3. **안 되면 오프라인으로 전환**. 받기와 설치를 나누는 편이 타임아웃과 싸우는 것보다 빠르다
+
+---
 ### 1단계 · chroot 컨테이너 모듈 / Step 1 · the chroot container module
 
 **무엇을 쓰나**: ARM64 Android용 Magisk/KernelSU 모듈 형식의 Ubuntu chroot 배포 도구. 이 기기에서는 [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android)(모듈 id `auto_ubuntu`, Ubuntu 26.04 ARM64 rootfs 동봉)를 씁니다.

@@ -208,15 +208,16 @@ This section is the zero-to-one executable path: from flashing the first module 
 ### 安装顺序 / The order matters
 
 ```
-第 0 步  备用机 + 救砖链路演练
-第 1 步  宿主模块：chroot 容器
-第 2 步  chroot 内：Node.js 22
-第 3 步  chroot 内：DSH 本体
-第 4 步  DSH 插件：本地免鉴权 → 记忆
-第 5 步  宿主模块：AI Mobile Use（磁贴 + 胶囊 + 虚拟屏）
-第 6 步  自启：把上面的东西串成开机自动
-第 7 步  共存调优（见 §4）
-第 8 步  验收清单
+第 0 步    备用机 + 救砖链路演练
+第 0.5 步  网络可达性自测（不通就先换源或走离线）
+第 1 步    宿主模块：chroot 容器
+第 2 步    chroot 内：Node.js 22
+第 3 步    chroot 内：DSH 本体
+第 4 步    DSH 插件：本地免鉴权 → 记忆
+第 5 步    宿主模块：AI Mobile Use（磁贴 + 胶囊 + 虚拟屏）
+第 6 步    自启：把上面的东西串成开机自动
+第 7 步    共存调优（见 §4）
+第 8 步    验收清单
 ```
 
 **为什么是这个顺序**：第 1–4 步只动 chroot 内部，出错不影响宿主，随时可整个删掉重来。第 5 步开始动宿主侧的服务与入口，出错影响整机。**把风险分层，先做能轻松撤销的部分。**
@@ -225,6 +226,289 @@ This section is the zero-to-one executable path: from flashing the first module 
 
 ---
 
+### 前置 · 网络与依赖获取 / Prerequisite · network and dependency sources
+
+**这一节必须放在第一步之前读。** 部署过程要从三类地址取东西，而这三类地址在不同网络环境下的可达性差别很大——同一条命令，在一台机器上十秒跑完，在另一台上可能几分钟超时。先确认能不能取到，再谈装。
+
+**Read this before step 1.** Deployment pulls from three kinds of hosts, and reachability varies enormously between networks — the same command that takes ten seconds on one machine can time out on another. Establish that you can fetch before you install.
+
+| 要取的东西 / What | 默认地址 / Default | 用途 / Used for |
+|---|---|---|
+| Node.js 二进制 / Node.js binary | `nodejs.org/dist` | 第 2 步 / step 2 |
+| DSH 及其插件 / DSH and plugins | `registry.npmjs.org` | 第 3–4 步 / steps 3–4 |
+| 模块仓库与 Releases / module repos and Releases | `github.com` | 第 1、5 步 / steps 1, 5 |
+
+**先自测，别猜 / Test first, don't guess**
+
+```sh
+for u in https://nodejs.org/dist/ https://registry.npmjs.org/ https://github.com; do
+  printf "%-32s " "$u"
+  curl -s -o /dev/null -m 10 -w "%{http_code} %{time_total}s\n" "$u"
+done
+```
+
+读数怎么理解 / How to read it:
+
+- **`200` 且时间 < 2s** — 直连可用，按默认地址走
+- **`200` 但时间 > 10s** — 能通但很慢，建议换镜像，否则装到一半容易超时中断
+- **`000` 或超时** — 该地址在此网络下不可达，必须换源
+- 三者**不必同时可达**，哪个不通就单独换那个
+
+- `200` under 2 s — direct is fine, use default
+- `200` over 10 s — works but slow; switch mirrors or you will hit timeouts mid-install
+- `000` or timeout — unreachable here, switch that source
+- They do **not** need to all work; swap only the ones that fail
+
+---
+
+#### Node.js：镜像源 / Node.js mirrors
+
+官方地址不通或很慢时，用同内容镜像。以下三个均为公开镜像站，托管的是 Node 官方发行文件的原样副本：
+
+Official host unreachable or slow? Use a mirror. These are public mirrors carrying verbatim copies of the official Node release files:
+
+| 镜像 / Mirror | 地址 / Base URL |
+|---|---|
+| 阿里云 / Aliyun | `https://mirrors.aliyun.com/nodejs-release/` |
+| 华为云 / Huawei Cloud | `https://mirrors.huaweicloud.com/nodejs/` |
+| 腾讯云 / Tencent Cloud | `https://mirrors.cloud.tencent.com/nodejs-release/` |
+| 清华 TUNA | `https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/` |
+| npmmirror | `https://npmmirror.com/mirrors/node/` |
+
+用法：把官方 URL 的前缀整段替换成镜像基址，路径和文件名保持完全一致。
+
+**`curl` 必须带 `-L`。** 部分镜像（如 npmmirror）会返回 302 跳转到实际文件地址，不带 `-L` 只会拿到一个几百字节的跳转页，后面解压时报「不是有效的 xz 文件」——这个错误不会指向真正的起因。
+
+```sh
+curl -fL -o node.tar.xz "https://<镜像基址>/v22.19.0/node-v22.19.0-linux-arm64.tar.xz"
+```
+
+**不同镜像的速度差距可达数倍**，不要默认用列表里第一个。同一时刻各测一次，取最快的：
+
+```sh
+for b in https://mirrors.aliyun.com/nodejs-release \
+         https://mirrors.huaweicloud.com/nodejs \
+         https://mirrors.cloud.tencent.com/nodejs-release \
+         https://mirrors.tuna.tsinghua.edu.cn/nodejs-release; do
+  printf "%-56s " "$b"
+  curl -s -o /dev/null -m 8 -w "%{http_code} %{time_total}s\n" \
+    "$b/v22.19.0/node-v22.19.0-linux-arm64.tar.xz" --range 0-100000
+done
+```
+
+测试只取前 100 KB（`--range`），几秒出结果，不浪费流量。`--range` 请求的期望状态码是 **`206`**（部分内容），不是 `200`；看到 `206` 且耗时低就是好镜像。
+
+同一时刻的参考值（本文写作时的实测）：四个镜像都在 0.2–0.5 s 内返回首个 100 KB，而完整下载 30 MB 需要 6–11 s——**首包快不代表整包快**，所以两个指标都要看。
+
+Replace the whole prefix with the mirror base; keep the path and filename identical.
+
+```sh
+# 官方 / official
+https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+# 镜像 / mirror（以清华为例 / TUNA example）
+https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+```
+
+**下载完必须校验。** 镜像站理论上可能滞后或被误同步，hash 是最省事的验证手段：
+
+**Always verify after downloading.** Mirrors can lag or be mis-synced; the hash is the cheapest check:
+
+```sh
+# 取官方校验清单（或其镜像副本）
+curl -fsSL https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/SHASUMS256.txt -o SHASUMS256.txt
+
+# 比对
+grep "linux-arm64.tar.xz" SHASUMS256.txt
+sha256sum node-v22.19.0-linux-arm64.tar.xz
+```
+
+两行哈希必须**逐字符相同**。不相同就重新下载；仍不同则换一个镜像源——不要带着不确定的二进制往下走。
+
+The two hashes must match character for character. Mismatch: re-download; still mismatched: switch mirrors. Do not proceed with a binary you are unsure of.
+
+---
+
+#### npm：换 registry / npm: switching registry
+
+`npm i -g @deepseek-ai/dsh` 默认走 `registry.npmjs.org`。慢或不通时，改用响应更快的公开 registry：
+
+`npm i -g @deepseek-ai/dsh` uses `registry.npmjs.org`. If that is slow or blocked, point npm at a faster public registry:
+
+```sh
+# 临时使用（只作用于本条命令）/ one-off, this command only
+npm i -g @deepseek-ai/dsh --registry=https://registry.npmmirror.com
+
+# 或全局设置 / or set globally
+npm config set registry https://registry.npmmirror.com
+```
+
+查看当前用的是哪个 / check what is in effect:
+
+```sh
+npm config get registry
+```
+
+**装完之后建议改回官方源**，否则以后所有 npm 操作都会走镜像，版本可能滞后于上游：
+
+**Switch back to the official registry afterwards** — otherwise every later npm operation goes through the mirror and can lag upstream:
+
+```sh
+npm config set registry https://registry.npmjs.org
+```
+
+**用镜像时，`npx` 和 `dsh plugin add` 也要带同样的源**，否则会出现「包装好了但插件拉不下来」的半成品状态：
+
+**Mirror mode must cover `npx` and `dsh plugin add` too**, or you get the half-installed state where the package is in place but plugins will not fetch:
+
+```sh
+export npm_config_registry=https://registry.npmmirror.com
+dsh plugin add dsh-mnemon
+unset npm_config_registry
+```
+
+---
+
+#### GitHub：模块下载 / GitHub module downloads
+
+模块 zip 在 Releases 页。GitHub 的下载速度在不同网络下差异很大，常见现象是**页面能开、文件下载卡在几十 KB/s**。
+
+Module zips live under Releases. Download speed varies wildly by network; the usual symptom is **the page loads fine while the file crawls at tens of KB/s**.
+
+处理顺序 / order of attempts:
+
+1. **换时间** — 同一文件在不同时段速度差别很大，隔一会儿再试往往就好
+2. **用仓库的 Release 直链**而非网页按钮 / use the direct Release asset URL rather than the web button
+3. **在可达环境下载后传入设备** — 见下节 / fetch elsewhere, transfer to the device — see below
+4. 仍然不行，说明该网络到 GitHub 的路径有持续问题，**先用离线方式装完再说**，不要卡在这一步
+
+1. **Try another time** — speed varies a lot by hour; a retry later often just works
+2. **Use the direct Release asset URL** rather than the web download button
+3. **Fetch on a reachable machine, then transfer** — next section
+4. Still failing means a persistent path problem; **finish the install offline** and move on
+
+---
+
+#### 离线部署 / Offline deployment
+
+这是最稳的方式，也是**唯一不依赖手机网络的方式**。适合：手机没有可用的外网、流量受限、或反复超时。
+
+The most reliable path, and the **only one that does not depend on the phone's network at all**. Use it when the phone has no usable internet, metered data, or repeated timeouts.
+
+思路：在有网的机器上把三样东西下齐，一次性推进手机。
+
+Approach: fetch all three on a connected machine, push them to the phone in one go.
+
+**在可达的机器上 / On a connected machine:**
+
+```sh
+mkdir ai-host-offline && cd ai-host-offline
+
+# 1) Node.js 二进制 + 校验清单
+curl -fLO https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz
+curl -fLO https://nodejs.org/dist/v22.19.0/SHASUMS256.txt
+sha256sum -c --ignore-missing SHASUMS256.txt
+
+# 2) DSH 及其依赖（打成 tgz，免去在手机上再解析依赖树）
+npm pack @deepseek-ai/dsh
+# 两个插件同理，用各自的安装方式下载后一并带走
+```
+
+**推到手机 / push to the phone:**
+
+```sh
+adb push ai-host-offline /data/local/tmp/
+```
+
+或者走文件管理器复制到 `/sdcard/Download/`，再从 chroot 内访问——本机 chroot 把 `/sdcard` 绑定到了内部路径，两边都能读写。
+
+Or copy via a file manager to `/sdcard/Download/` and reach it from inside the chroot — this setup bind-mounts `/sdcard` into the chroot, so both sides see it.
+
+**在手机上安装 / install on the phone:**
+
+```sh
+# 解压 Node（路径与在线安装一致，便于后续脚本复用）
+mkdir -p /opt && tar -xJf /data/local/tmp/ai-host-offline/node-v22.19.0-linux-arm64.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+
+# 离线安装 DSH
+npm i -g --offline /data/local/tmp/ai-host-offline/deepseek-ai-dsh-*.tgz
+```
+
+**离线方式的两个注意点：**
+
+- `npm pack` 打出的 tgz **只含该包本身**，不含它的依赖。依赖需要在可达环境里一并 `npm pack`，或干脆把整个 `node_modules` 目录拷过来。
+- 离线装的版本是**你打包那天的版本**。以后要升级，必须重新走一次下载流程。这正是「在线装」更省心的原因——能联网时优先在线。
+
+**Two caveats for the offline path:**
+
+- `npm pack` produces a tarball of **that package only**, not its dependency tree. Pack the dependencies too, or copy the whole `node_modules` over.
+- The offline install is **the version you packed that day**. Upgrading means repeating the download. That is exactly why online is preferable when it works.
+
+---
+
+#### 其他容易卡住的细节 / Other things that stall
+
+**时间不同步会让 HTTPS 直接失败。** 证书校验依赖系统时间，chroot 刚起来时时钟可能还没对齐，表现为「所有 https 请求莫名失败」。先对一次时：
+
+**Clock skew breaks HTTPS outright.** Certificate validation depends on system time; a freshly booted chroot can be off, and the symptom is "every https request fails for no reason":
+
+```sh
+date -u                          # 看当前 UTC 时间
+# 若偏差明显（几分钟以上），在宿主侧开启自动对时后再进 chroot
+```
+
+**磁盘空间按倍数预留，不要贴着余量装。** rootfs 解压 + Node + npm 缓存 + DSH 依赖，实际占用会显著超过各文件的下载体积。装之前先看：
+
+**Plan for multiples, not for the download sizes.** rootfs extraction + Node + npm cache + DSH dependencies use far more than the file sizes suggest:
+
+```sh
+df -h /data /opt
+```
+
+留出至少 **2 GB 余量**。空间不足时的典型症状是「解压到一半失败」，且失败信息未必指向磁盘。
+
+Keep **at least 2 GB** free. The usual symptom of a full disk is a mid-extraction failure whose message does not mention the disk.
+
+**编译类操作要插电。** 装依赖、解压大文件、跑首次索引都会持续吃电，中途掉电可能留下半损坏的目录。这类操作几十分钟就完，插着电做。
+
+**Plug in for anything compile-like.** Installing dependencies, extracting large trees and first-run indexing all draw sustained power; a mid-way power loss can leave a half-written directory.
+
+**SELinux 与挂载权限**：chroot 内的 `/sdcard` 绑定目录权限可能与预期不同，表现为「文件在但读不了」。检查：
+
+**SELinux and mount permissions**: the bind-mounted `/sdcard` inside a chroot can have unexpected permissions, showing up as "the file is there but unreadable":
+
+```sh
+ls -ld /sdcard /data/local/tmp
+id
+```
+
+必要时把临时文件放到 `/data/local/tmp`（宿主侧可写、chroot 也能访问），而不是依赖 `/sdcard`。
+
+When in doubt, stage temporary files in `/data/local/tmp` (writable on the host and reachable from the chroot) rather than relying on `/sdcard`.
+
+**npm 缓存会悄悄吃掉几个 GB。** 空间紧张时清它，但**不要**在安装过程中清：
+
+**npm's cache quietly eats gigabytes.** Clear it when space is tight — but **never mid-install**:
+
+```sh
+npm cache clean --force          # 仅在安装全部完成后
+du -sh ~/.npm
+```
+
+---
+
+#### 三句话总结 / Three-line summary
+
+1. **先跑一遍可达性自测**，哪个地址不通就只换那个，不要整体换方案
+2. **换源必须校验哈希**，镜像的便利不值得用一个不确定的二进制来换
+3. **装不进去就走离线**，把下载和安装拆成两步，比在超时里反复挣扎快得多
+
+1. **Run the reachability test first**; swap only the source that fails
+2. **Verify hashes whenever you switch mirrors** — convenience is not worth an unverified binary
+3. **Go offline when installs keep failing** — splitting download from install beats fighting timeouts
+
+---
 ### 第 1 步 · chroot 容器模块 / Step 1 · the chroot container module
 
 **用什么**：ARM64 Android 上的 Magisk/KernelSU 模块形式的 Ubuntu chroot 部署器。本文这台设备用的是 [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android)（`Ubuntu For Android`，模块 id `auto_ubuntu`，随包附带 Ubuntu 26.04 的 ARM64 rootfs）。

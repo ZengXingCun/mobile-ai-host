@@ -3,6 +3,8 @@
 > 一台 root 过的 Android 手机，跑着完整的 Ubuntu chroot、AI Agent 运行时与本地记忆体系。
 > A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
+**简体中文** | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Русский](README.ru.md)
+
 本仓库记录这套自建形态的架构与判据——纯文档，不含任何可执行工具。
 
 This repository documents the architecture and criteria of this self-built setup — documentation only, no executable tools.

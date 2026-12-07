@@ -143,6 +143,7 @@ Measured directly from the battery sysfs interface (8300 mAh, 100% health):
 - Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
 - 全链路稀有 = 踩坑没有 StackOverflow 答案，一切自己排查
 - Rarity means no StackOverflow answers — you debug everything yourself
+- **这是台会砖的设备**。别拿主用机做，备用机先把救砖链路自己走一遍 / **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
 
 ---
 
@@ -180,6 +181,151 @@ The full zero-to-one path (every step is public knowledge; the hard part is inte
    ![Plugin market](docs/screenshots/07-plugin-market.jpg)
    ![On-demand toolbox](docs/screenshots/09-lazy-toolbox.jpg)
 
+## 组装流程细化 / Build notes
+
+上面八步是骨架，这一节是每一步真正会卡住人的地方。**动手之前先读第 0 节。**
+
+The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
+
+### 0. 先用备用机 / Don't use your daily phone
+
+先说最重要的一条：**这台手机是消耗品，不要拿主用机做。**
+
+如果一开始就打算 root、装模块、改挂载、跑看门狗守护进程，那就是在一台会砖的设备上做实验。Agent 的一次错误操作、一次挂载修复打歪、一次误杀 zygote，代价就是你手上唯一那台手机的通讯录、银行 App、聊天记录。参数看着都对，但真机上跑起来是另一回事。
+
+**用备用机。** 本文记录的这台是一加 Ace 6T 备用机，主用机全程没碰。
+
+Rules before anything else: **this phone is expendable. Do not use your daily driver.**
+
+If the plan involves root, kernel modules, mount tampering, and a resident watchdog process, you are experimenting on a device that can brick. One bad agent action, one misaimed mount repair, one killed zygote, and what you lose is the only phone carrying your contacts, banking apps, and chat history. Parameters can look correct and still go wrong on real hardware.
+
+**Use a spare phone.** The device documented here is a OnePlus Ace 6T kept exclusively as the test unit. The daily driver was never touched.
+
+具体来说 / Concretely:
+
+- 备用机从刷机、进 fastboot、救砖这一整套链路必须自己走过一次——砖了能自己救回来，才叫备用机
+- 不要在备用机上做你输不起的事：不要登主账号、不要当唯一的两步验证载体
+- 装机前把「怎么救回来」写在纸上（救砖包、fastboot 命令、需要哪些按键），砖机的时候你没心情搜索
+
+- Walk the whole recovery chain on the spare phone once — flashing, fastboot, unbrick. A phone you can un-brick yourself is a spare phone; anything less is your daily driver with extra steps.
+- Never put anything you cannot lose on it: no primary account, not the sole second-factor device.
+- Write the recovery steps down before you start (unbrick package, fastboot commands, key combos). You will not be in the mood to search for them while staring at a black screen.
+
+### 1. 宿主侧两个模块 / Two host-side modules
+
+这一层要两个组件，职责不重叠：
+
+This layer needs two components, with non-overlapping jobs:
+
+| 组件 / Component | 来源 / Upstream | 职责 / Role |
+|---|---|---|
+| **Ubuntu Chroot** v4.x | 模块管理器内安装 / module manager | 完整 ARM64 Linux 用户态，启停/备份/开机自启 / full ARM64 userspace, start-stop-backup-autostart |
+| **AI Mobile Use**（`agent_mobile_use_0.8.6_fluidcloud`） | 上游 `guzhou079-arch/deepseek-harness-android`（内含 vd_server、GlowService、ToolMain） | Web 控制台服务化 + 磁贴入口 + 状态栏胶囊 + 虚拟屏 / console-as-service, tile entry, status capsule, virtual display |
+
+包名是 `com.agent.mobileuse`，模块文件名是 `agent_mobile_use_0.8.6_fluidcloud`。你在模块管理器里看到的目录名取决于打包者——本机被改成 `harness_fluid_cloud_unified`；看门狗脚本里的 `MODDIR` 要跟着改，否则模板回填会失效。
+
+The package name is `com.agent.mobileuse`. The module directory name you see in the manager depends on whoever packaged it — on this device it is `harness_fluid_cloud_unified`.
+
+三条入口 / Three entry points:
+
+- **快捷磁贴 / Quick-setting tile** — 下拉控制中心点一下直接进控制台
+- **状态栏胶囊 / Status-bar capsule** — 常驻显示服务状态，点开即进；AI 干活时浮出可翻页的回复卡
+- **虚拟屏 / Virtual display** — AI 在隔离副屏上操作目标 App，主屏不被占用
+
+**两者必须一起装、一起开机自启。** chroot 管用户态，安卓壳管入口与拉起时序，谁缺了另一边都是残的。
+
+**They ship together.** chroot owns the userspace; the shell owns entry points and launch ordering. Either one alone is broken.
+
+本机对上游做过改动，`com.agent.mobileuse` 在这里承担的是**交互基础设施**：看门狗、su 桥、Web 窗口、胶囊、虚拟盘归它管，所以「它偶尔抢屏」是设计行为，不是 bug。但反过来说，**不能让 agent 用 adb 或无障碍去抢主屏**——这是两回事。前者是宿主组件自己的动作，后者是 agent 越界。
+
+The upstream has been modified here. On this device `com.agent.mobileuse` is the **interaction infrastructure**: watchdog, su bridge, web window, capsule, virtual disk all belong to it, so occasional screen takeover is by design, not a bug. The flip side matters just as much: **the agent must never grab the main screen via adb or accessibility.** One is the host component acting on its own; the other is the agent overstepping.
+
+### 2. chroot 内装 DSH / Installing DSH inside the chroot
+
+chroot 就绪后在内部装 Node.js 22，然后：
+
+```sh
+npm i -g @deepseek-ai/dsh
+dsh --profile web --port 3080 --no-open
+```
+
+`--no-open` 不是可选项。手机 chroot 里没有可用的默认浏览器可拉，不加这个参数，启动会卡在「尝试打开浏览器」这一步。
+
+`--no-open` is not optional. There is no default browser to launch from inside a phone chroot; without it, startup blocks on the attempt.
+
+默认只监听 `127.0.0.1`。入口是手机自己的浏览器打开 `http://127.0.0.1:3080`，或者用磁贴/胶囊直接进。
+
+### 3. 两个先装的插件 / Two plugins to install first
+
+控制台里打开插件市场，装这两个：
+
+| 插件 / Plugin | 作用 / Purpose |
+|---|---|
+| **dsh-local-no-auth** | 本机回环地址免去重复登录 / skip repeated login on loopback only |
+| **dsh-mnemon** | 三层记忆托管：运行时注入 → 文档 → 长期库 / three-tier memory: runtime → documents → long-term |
+
+**dsh-local-no-auth 只在监听 `127.0.0.1` 时有意义。** 哪天开了公网监听，第一件事就是把它关掉——否则同网段任何人都能直接调用你的 agent。
+
+**dsh-local-no-auth only makes sense while bound to `127.0.0.1`.** The day you enable public binding, disable it first — otherwise anyone on the subnet can drive your agent.
+
+第二个比选哪个模型重要得多。它决定的是「今天开的会话，还记不记得上周做过的决定」。这是整套形态里最容易被忽略、也最影响实际体验的一层。
+
+The second one matters far more than which model you pick. It decides whether today's session still knows what you decided last week. It is the most overlooked layer here, and the one that changes the experience most.
+
+装完重启 `dsh --profile web`。判活方法：新会话的系统提示里应当出现运行时记忆快照段。没有就是掉线了。
+
+### 4. 宿主共存：原版 chroot 的可调项 / Coexistence tuning
+
+这是整套形态里最先撞到的墙。
+
+原版 Ubuntu Chroot 按「干净安装」设计，存放路径、挂载特征、授权方式都是通用形态。部分应用在启动时会做完整性校验，扫的正是这类通用特征，于是日常要用的应用可能与工作站互相干扰。
+
+处理思路是调整自己的部署形态，而不是改动那些应用本身。三个可调项：
+
+1. **存放位置 / Storage path** — 把 chroot 根目录迁到非默认路径。多数校验只扫已知位置，路径一变，特征不再命中。
+2. **授权通道 / Authorization channel** — 原版在宿主层暴露常规 su 二进制。把 root 授权收敛到专用桥接组件，宿主层不留通用 su 入口，授权面收窄成单一受控通道。
+3. **自启形态 / Autostart form** — 宿主侧组件以系统服务形态常驻，开机自动拉起，不依赖用户手动操作。
+
+三项改动量都不大，但需要清楚自己在改什么。**后果自负：部分应用的行为不保证，出问题自己回退。**
+
+All three are small edits, but know what you are editing. **You own the consequences:** some apps' behavior is not guaranteed, and rolling back is on you.
+
+### 5. 守护进程的真实写法 / Writing the watchdog
+
+保活不能靠「定时重启」。本机这套看门狗（`bin/watchdog.sh`，host-side guard）踩过的坑，值得提前知道：
+
+Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`bin/watchdog.sh`, host-side guard) has already paid for these lessons:
+
+**架构铁律：chroot 内零守护。** 所有自启、保活、判活、挂载修复都只在 Android 侧执行，用 `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s` 进去跑。在 chroot 里挂守护进程，一旦 mount namespace 被卸载，守护跟着一起死，还会把 `/dev` 弄没。
+
+**Architectural rule: zero daemons inside the chroot.** All autostart, keep-alive, liveness checks and mount repairs run on the Android side, entering via `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s`. A daemon living inside the chroot dies with the mount namespace — and takes `/dev` with it.
+
+**单实例锁用 `mkdir`，不用 pidfile。** pidfile 跨重启残留、pid 被系统复用后 `kill -0` 成功，于是新实例误判「已在运行」直接退出——全环境无人守护。`mkdir` 的原子性保证同一时刻只有一个进程能建成功。抢占过期的锁时，退出要 `trap` 只删自己的锁，否则旧实例会把新实例的锁删掉，第三个实例又能进来，实测出过三份同时巡检、各拉一份服务。
+
+**Single-instance lock via `mkdir`, never a pidfile.** A stale pidfile survives reboot; the PID gets reused; `kill -0` succeeds; the next instance concludes "already running" and exits — leaving nothing watching anything. `mkdir` is atomic: exactly one process can create it. When seizing an expired lock, the `trap` must remove only your own lock, or the old instance deletes the new instance's lock and a third one walks in. Three concurrent watchdogs have actually happened, each spawning its own services.
+
+**判活不要裸跑 `pgrep -f`。** 命令行会匹配到自己的 `pgrep` 进程。读 `/proc/$pid/cmdline` 判断，或用 `[b]in/watchdog.sh` 这种方括号写法规避自匹配。
+
+**Never run bare `pgrep -f` for liveness.** The pattern matches its own process. Read `/proc/$pid/cmdline`, or use the `[b]in/watchdog.sh` bracket trick to dodge self-matching.
+
+**挂载修复要遍历多个 namespace。** 用户从终端手动起的 DSH 不在 holder 的 namespace 里，只修 holder 等于没修。对 holder、监听 3080 的 node、所有 `dsh --profile` 进程逐个检查，谁不健康修谁。每条 `mount` 加 `timeout 5`，否则某个 namespace 挂起会把整轮巡检卡死。
+
+**Mount repair must walk every namespace.** A DSH started manually from a terminal lives outside the holder's namespace; repairing only the holder repairs nothing. Check the holder, the node listening on 3080, and every `dsh --profile` process — fix whichever is unhealthy. Wrap each `mount` in `timeout 5`, or one hung namespace freezes the whole sweep.
+
+**日志自己轮转。** 超过 512 KB 留尾部 500 行。无人值守跑一个月，日志能把分区写满。
+
+**Rotate your own logs.** Above 512 KB keep the last 500 lines. A month of unattended running will fill the partition otherwise.
+
+### 6. 验收清单 / Acceptance checklist
+
+- 快捷磁贴一键进控制台，胶囊显示服务状态
+- 手机浏览器开 `127.0.0.1:3080` 能进，不反复鉴权
+- 关掉再开新会话，能取回上一次的决定
+- 日常应用与 chroot 内编译任务同机共存，互不打断
+- 合屏十分钟，待机回到毫瓦级
+- 拔电重启，全链路自己起来，不需要手动点任何东西
+
+---
 ## FAQ
 
 **Q: 为什么不用电脑？/ Why not a PC?**

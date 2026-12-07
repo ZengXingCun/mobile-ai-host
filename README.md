@@ -113,6 +113,10 @@ The hard part of this dual form factor isn't getting it running — it's keeping
 
 三项都先在工程上站得住：可备份、可审计、可复现。副作用是「环境基线不再是所有人默认的那一套」——部分以默认基线为锚点的应用，在这个环境下不再产生误判，于是日常应用与工作站**并存于同一台设备**，支付、扫码与 Ghidra 编译互不干扰。
 
+**这三项的意义在于「成品形态」**：做完之后，它不再是一台「装了奇怪东西的测试机」，而是一台日常主力——该付的款能付、该扫的码能扫、该跑的编译能跑，同一台设备上同时成立。这才是这套形态的终点，不是折腾本身。
+
+**What these three decisions are really for is the finished form**: afterwards it is no longer "a test phone with odd things installed" but an everyday primary device — payments go through, codes scan, builds compile, all on the same phone at the same time. That is the end state, not the tinkering.
+
 Each of the three stands on its own engineering merit: backupable, auditable, reproducible. The side effect is that the environment baseline is no longer the one everyone gets by default — apps that anchor on that baseline stop misjudging the device, so everyday apps and the workstation **share one phone**: payments, QR scans and Ghidra builds without interfering.
 
 详细做法见下文「组装流程细化」§4。
@@ -143,8 +147,8 @@ Measured directly from the battery sysfs interface (8300 mAh, 100% health):
 
 ## 代价 / The costs (honest)
 
-- root 导致部分金融/银行 App 检测失败，需要权衡
-- Some finance/banking apps fail integrity checks on rooted devices
+- **未经共存调优时**，部分金融类应用可能无法正常启动。第 4 节的三项决策正是为了解决这一点；完成之后这类应用可以正常使用，但具体效果随机型、系统版本和应用版本而异，**需自行验证**，不要在没验证过的设备上直接替代日常所用
+- **Before coexistence tuning**, some finance apps may refuse to start. The three decisions in §4 exist to address exactly this; once done, they work normally — but results vary by model, OS version and app version. **Verify yourself** before relying on it for daily use
 - 维护成本：内核适配、依赖治理、内存回收都是自己的活
 - Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
 - 全链路稀有 = 踩坑没有 StackOverflow 答案，一切自己排查
@@ -193,19 +197,31 @@ The full zero-to-one path (every step is public knowledge; the hard part is inte
 
 The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
 
-### 0. 先用备用机 / Don't use your daily phone
+### 0. 先在备用机上搭，稳定后它就是日用机 / Build on a spare — then it becomes the daily phone
 
-先说最重要的一条：**这台手机是消耗品，不要拿主用机做。**
+先说清楚目标：**这套形态做成了，最终就是一台稳定、安全、可以当主用机使的日常设备。** 支付、扫码、银行、通讯录、聊天，一样不少地跑在它上面。本文记录的这台一加 Ace 6T，做完全部调优后就是按这个标准在用的。
 
-如果一开始就打算 root、装模块、改挂载、跑看门狗守护进程，那就是在一台会砖的设备上做实验。Agent 的一次错误操作、一次挂载修复打歪、一次误杀 zygote，代价就是你手上唯一那台手机的通讯录、银行 App、聊天记录。参数看着都对，但真机上跑起来是另一回事。
+The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.** Payments, QR scans, banking, contacts, chat — all of it on the same phone. The OnePlus Ace 6T documented here is used exactly that way after the full tuning in §4.
 
-**用备用机。** 本文记录的这台是一加 Ace 6T 备用机，主用机全程没碰。
+但**搭建过程**和**运行结果**是两件事，得分清楚：
 
-Rules before anything else: **this phone is expendable. Do not use your daily driver.**
+- **搭建阶段**：root、装模块、改挂载、跑看门狗，这是一台会砖的设备在做实验。误操作一次，代价是通讯录和聊天记录。所以搭建阶段放在备用机上做，主用机全程不碰。
+- **运行阶段**：第 4 节的三项共存调优做完、验收清单逐条过之后，设备回到「日常主力」状态。这时候它才该进你的口袋。
 
-If the plan involves root, kernel modules, mount tampering, and a resident watchdog process, you are experimenting on a device that can brick. One bad agent action, one misaimed mount repair, one killed zygote, and what you lose is the only phone carrying your contacts, banking apps, and chat history. Parameters can look correct and still go wrong on real hardware.
+The **build phase** and the **run phase** are different things:
 
-**Use a spare phone.** The device documented here is a OnePlus Ace 6T kept exclusively as the test unit. The daily driver was never touched.
+- **Build phase**: root, modules, mount changes, watchdog — this is experimenting on a device that can brick. One wrong move costs you your contacts and chat history. So build on a spare; leave the daily driver untouched.
+- **Run phase**: once the three coexistence decisions in §4 are done and the acceptance checklist passes, the device is back to being a normal daily phone. That is when it belongs in your pocket.
+
+**本文记录的这台**：一加 Ace 6T，先当备用机做搭建与调优，完成后按日用机标准使用。
+
+**The device documented here**: a OnePlus Ace 6T, used as the spare during build and tuning, then used as a daily phone afterwards.
+
+Rules before anything else: **build on a spare; ship to daily only after the checklist passes.**
+
+If the build phase involves root, kernel modules, mount tampering, and a resident watchdog process, you are experimenting on a device that can brick. One bad agent action, one misaimed mount repair, one killed zygote, and what you lose is the only phone carrying your contacts, banking apps, and chat history.
+
+**Build on a spare phone.** The OnePlus Ace 6T here was the test unit during build. The daily driver was never touched — during the build.
 
 具体来说 / Concretely:
 
@@ -467,6 +483,7 @@ Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`
 - 手机浏览器开 `127.0.0.1:3080` 能进，不反复鉴权 / the phone browser reaches `127.0.0.1:3080` without re-authenticating
 - 关掉再开新会话，能取回上一次的决定 / close it, open a new session, and last week's decisions come back
 - 日常应用与 chroot 内编译任务同机共存，互不打断 / everyday apps and in-chroot builds coexist without interrupting each other
+- 日常要用的金融类应用能正常启动与使用（自行逐项验证，不通过就继续调 §4）/ the finance apps you actually use start and work normally (verify each one yourself; if not, go back to §4)
 - 合屏十分钟，待机回到毫瓦级 / ten minutes screen-off drops back to milliwatt idle
 - 拔电重启，全链路自己起来，不需要手动点任何东西 / unplug, reboot, and the whole chain comes up with no manual taps
 
@@ -557,12 +574,16 @@ Technical discussion of this form factor only: module choices, chroot mounts, wa
 
 No commissioned builds, no custom work, no finished devices for sale, no accounts or subscriptions. Whatever you install, buy, or subscribe to, get it through official channels.
 
-**一句忠告 / One warning**：别在主力机上试这套。本文第 0 节已经说过，这里再说一遍——它是唯一一条我不希望你用实践去验证的。
+**一句忠告 / One warning**：搭建阶段别在主用机上做，做完验收再换上。这套形态的终点就是一台可日用的主力机，但**「能用」是调出来的，不是装出来的**——中间任何一步出了问题，代价都是你手上唯一那台设备里的东西。先在备用机上把验收清单走完，再谈替换。
 
-**Do not try this on your daily phone.** Section 0 says it, and it bears repeating: this is the one piece of advice I hope you never have to verify the hard way.
+**Do not build on your daily phone — build first, verify, then switch over.** The end state is a daily-driver device, but **usability is tuned, not installed**. Any step going wrong mid-way costs whatever is on the only phone you have. Finish the checklist on the spare first, then talk about replacing.
 
 ---
 
 ## License
 
 CC BY-NC-SA 4.0（文档 / documentation）
+
+全文见 [LICENSE](LICENSE)。
+
+Full text in [LICENSE](LICENSE).

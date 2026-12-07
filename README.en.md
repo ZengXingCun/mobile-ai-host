@@ -95,6 +95,8 @@ The hard part of this dual form factor isn't getting it running — it's keeping
 
 Each stands on its own engineering merit: backupable, auditable, reproducible. The side effect is that the environment baseline is no longer the one everyone gets by default — apps that anchor on that baseline stop misjudging the device, so everyday apps and the workstation **share one phone**: payments, QR scans and Ghidra builds without interfering.
 
+**What these three decisions are really for is the finished form**: afterwards it is no longer "a test phone with odd things installed" but an everyday primary device — payments go through, codes scan, builds compile, all on the same phone at the same time. That is the end state, not the tinkering.
+
 Procedures are in **Build notes §4** below.
 
 ---
@@ -120,7 +122,7 @@ Read directly from the battery interface (8300 mAh, 100% health):
 
 ## The costs (honest)
 
-- Root causes some finance and banking apps to fail integrity checks — a trade-off you have to weigh
+- **Before coexistence tuning**, some finance apps may refuse to start. The three decisions in §4 exist to address exactly this; once done, they work normally — but results vary by model, OS version and app version. **Verify yourself** before relying on it for daily use
 - Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
 - Rarity means no StackOverflow answers — you debug everything yourself
 - **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
@@ -132,13 +134,24 @@ Read directly from the battery interface (8300 mAh, 100% health):
 Zero to one. Every step is public knowledge; the hard part is integration discipline.
 
 1. **Host-side module layer** — install two core modules in the module manager: a chroot lifecycle manager and this setup's host bridge module
+   ![Module manager showing chroot manager and bridge modules](docs/screenshots/01-module-manager.jpg)
 2. **chroot lifecycle** — a standalone app manages start/stop/backup with live mount and namespace logs; boot autostart is one checkbox
+   ![Ubuntu chroot manager app](docs/screenshots/02-ubuntu-chroot-manager.jpg)
 3. **Host coexistence tuning** — the three levers above (separated data path, dedicated auth bridge, service autostart)
 4. **Virtual display for testing** — the bridge module's virtual-display capability runs target apps on an isolated secondary display; the main display stays free
+   ![Web UI with virtual display monitor panel](docs/screenshots/04-web-ui-virtual-display.jpg)
 5. **The host stays a daily phone** — launcher, everyday apps, system monitoring intact, with the AI resident as a status-bar capsule
+   ![Host home screen with status capsule](docs/screenshots/11-host-home-a.jpg)
 6. **Browser-based workbench** — open the agent's web console in the phone browser; prompts, files and sessions on one page
+   ![Web UI start page](docs/screenshots/03-web-ui-start.jpg)
 7. **Model onboarding** — configure multiple providers (including local gateways); any model swappable
+   ![Model provider settings](docs/screenshots/08-model-providers.jpg)
 8. **Sessions in flight** — context stats, agent fleet view, command palette, plugin market, on-demand tool loading, all in the phone browser
+   ![Command palette](docs/screenshots/10-command-palette.jpg)
+   ![Context statistics](docs/screenshots/05-context-stats.jpg)
+   ![Agent fleet view](docs/screenshots/06-agent-fleet.jpg)
+   ![Plugin market](docs/screenshots/07-plugin-market.jpg)
+   ![On-demand toolbox](docs/screenshots/09-lazy-toolbox.jpg)
 
 ---
 
@@ -146,13 +159,16 @@ Zero to one. Every step is public knowledge; the hard part is integration discip
 
 Section 0 comes before all of it.
 
-### 0. Don't use your daily phone
+### 0. Build on a spare — then it becomes the daily phone
 
-**This phone is expendable. Do not use your daily driver.**
+The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.** Payments, QR scans, banking, contacts, chat — all of it on the same phone. The OnePlus Ace 6T documented here is used exactly that way after the full tuning in §4.
 
-If the plan involves root, kernel modules, mount tampering, and a resident watchdog process, you are experimenting on a device that can brick. One bad agent action, one misaimed mount repair, one killed zygote, and what you lose is the only phone carrying your contacts, banking apps and chat history. Parameters can look correct and still go wrong on real hardware.
+The **build phase** and the **run phase** are different things:
 
-**Use a spare phone.** The device documented here is a OnePlus Ace 6T kept exclusively as the test unit. The daily driver was never touched.
+- **Build phase**: root, modules, mount changes, watchdog — this is experimenting on a device that can brick. One wrong move costs you your contacts and chat history. So build on a spare; leave the daily driver untouched.
+- **Run phase**: once the three coexistence decisions in §4 are done and the acceptance checklist passes, the device is back to being a normal daily phone. That is when it belongs in your pocket.
+
+**The device documented here**: a OnePlus Ace 6T, used as the spare during build and tuning, then used as a daily phone afterwards.
 
 Concretely:
 
@@ -331,8 +347,25 @@ Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`
 - the phone browser reaches `127.0.0.1:3080` without re-authenticating
 - close it, open a new session, and last week's decisions come back
 - everyday apps and in-chroot builds coexist without interrupting each other
+- the finance apps you actually use start and work normally (verify each one yourself; if not, go back to §4)
 - ten minutes screen-off drops back to milliwatt idle
 - unplug, reboot, and the whole chain comes up with no manual taps
+
+---
+
+## FAQ
+
+**Why not a PC?**
+
+Form-factor freedom: orchestrate when compute is short, remote in when the screen is small. The host in your pocket is more often present than the one on your desk.
+
+**How is this different from commercial "AI phones"?**
+
+Commercial AI phones ship a vendor-stationed feature: capability bounded by OTA, memory in vendor cloud, amnesia on shutdown. In this form factor the AI is the resident operator: system-level authority, local exportable memory, survival independent of any vendor.
+
+**Can this be replicated?**
+
+Yes. The build walkthrough above is the full path: host module layer → chroot → coexistence tuning → virtual display → web console → model onboarding. Every step is public knowledge; the hard part is integration and maintenance discipline.
 
 ---
 
@@ -380,10 +413,12 @@ State your question when you join — "you there?" gets ignored. The group is fo
 
 **Not offered**: no commissioned builds, no custom work, no finished devices for sale, no accounts or subscriptions. Whatever you install, buy or subscribe to, get it through official channels.
 
-**One warning**: do not try this on your daily phone. Section 0 says it, and it bears repeating — this is the one piece of advice I hope you never have to verify the hard way.
+**One warning**: do not build on your daily phone — build first, verify, then switch over. The end state is a daily-driver device, but **usability is tuned, not installed**. Any step going wrong mid-way costs whatever is on the only phone you have. Finish the checklist on the spare first, then talk about replacing.
 
 ---
 
 ## License
 
 CC BY-NC-SA 4.0 (documentation)
+
+Full text in [LICENSE](LICENSE).

@@ -1,126 +1,215 @@
 # 스마트폰 AI 호스트 / Mobile AI Host
 
 > 루팅한 Android 스마트폰에서 완전한 Ubuntu chroot, AI 에이전트 런타임, 로컬 메모리 계층을 함께 돌립니다.
+> A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
 [简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | **한국어** | [Русский](README.ru.md)
 
 이 저장소는 이 자체 구축 구성의 아키텍처와 판단 기준을 기록한 문서입니다. 실행 가능한 도구는 포함하지 않습니다.
 
-> 전체 기술 상세(명령어, 스크립트, 실측값)는 [English](README.en.md) 또는 [简体中文](README.md)를 참고하세요. 이 페이지는 요약판입니다.
+This repository documents the architecture and criteria of this self-built setup — documentation only, no executable tools.
 
 ---
 
-## 무엇이 '진짜 AI 스마트폰'인가
+## 무엇이 '진짜 AI 스마트폰'인가 / What makes a phone a *real* AI phone?
 
 마케팅 문구가 아니라 검증 가능한 네 가지 기준으로 봅니다.
 
-| # | 기준 | 의미 |
+Ignore the marketing labels. Four verifiable criteria:
+
+| # | 기준 / Criterion | 의미 / Meaning |
 |---|---|---|
-| 1 | **시스템 수준의 실행 권한** | AI가 root 셸을 통해 파일·프로세스·서비스를 직접 다룹니다. UI 탭 시뮬레이션이 아닙니다 |
-| 2 | **꺼낼 수 있는 영속 메모리** | 메모리가 로컬 디스크에 있고 통째로 옮길 수 있습니다. 벤더 클라우드에 갇혀 있지 않습니다 |
-| 3 | **자기 수리** | AI가 자신의 실행 환경 고장(의존성, 패치, 서비스 재시작)을 진단하고 고칩니다 |
-| 4 | **벤더 독립** | 단일 벤더의 존속에 의존하지 않습니다. 하드웨어를 바꿔도 구성 전체가 따라갑니다 |
+| 1 | **시스템 수준의 실행 권한 / System-level agency** | AI가 root 셸을 통해 파일·프로세스·서비스를 직접 다룹니다. UI 탭 시뮬레이션이 아닙니다 / The AI acts through a root shell — files, processes, services — not by simulating taps on a UI |
+| 2 | **꺼낼 수 있는 영속 메모리 / Exportable persistent memory** | 메모리가 로컬 디스크에 있고 통째로 옮길 수 있습니다. 벤더 클라우드에 갇혀 있지 않습니다 / Memory lives on local disk and can be packaged and moved, not locked inside a vendor cloud |
+| 3 | **자기 수리 / Self-repair** | AI가 자신의 실행 환경 고장(의존성, 패치, 서비스 재시작)을 진단하고 고칩니다 / The AI can diagnose and fix faults in its own runtime: dependencies, patches, service restarts |
+| 4 | **벤더 독립 / Vendor independence** | 단일 벤더의 존속에 의존하지 않습니다. 하드웨어를 바꿔도 구성 전체가 따라갑니다 / The stack outlives any single vendor; hardware can be swapped and the whole thing moves with you |
 
 이 문서의 기기는 네 가지를 모두 만족합니다.
 
+The phone documented here passes all four.
+
 ---
 
-## 아키텍처
+## 아키텍처 / Architecture
 
 ```
-Android (루팅)
-└── Ubuntu chroot (ARM64)
-    ├── 에이전트 런타임 ──▶ 도구 계층 (MCP 등)
-    ├── 3계층 메모리 ◀── 로컬 모델 게이트웨이
-    └── 툴체인: Ghidra · jadx · …
+┌─────────────────────────────────────────────┐
+│              Android (루팅)                  │
+│  ┌───────────────────────────────────────┐  │
+│  │         Ubuntu chroot (ARM64)         │  │
+│  │                                       │  │
+│  │  ┌─────────┐   ┌──────────────────┐  │  │
+│  │  │ 에이전트 │──▶│ 도구 계층         │  │  │
+│  │  │ 런타임   │   │ (MCP 등)          │  │  │
+│  │  └────┬────┘   └──────────────────┘  │  │
+│  │       │                                │  │
+│  │  ┌────▼────┐   ┌──────────────────┐  │  │
+│  │  │ 3계층    │◀──│ 로컬 모델         │  │  │
+│  │  │ 메모리   │   │ 게이트웨이        │  │  │
+│  │  └─────────┘   └──────────────────┘  │  │
+│  │                                       │  │
+│  │  툴체인: Ghidra · jadx · …            │  │
+│  └───────────────────────────────────────┘  │
+└─────────────────────────────────────────────┘
 ```
 
-| 계층 | 구성 요소 | 역할 |
+### 계층별 역할 / Layer responsibilities
+
+| 계층 / Layer | 구성 요소 / Components | 역할 / What it does |
 |---|---|---|
-| 호스트 | 루팅한 Android, 커널 수준 root | 셸과 시스템 콜 |
-| OS | Ubuntu chroot (진짜 chroot, proot 아님) | 완전한 Linux 유저랜드 |
-| 에이전트 | 런타임 + 도구 호출 프로토콜 | 계획·실행·검증 |
-| 메모리 | 3계층: 런타임 주입 → 문서 → 장기 저장소 | 세션 간 연속성 |
-| 모델 | 로컬 집계 게이트웨이, 다중 소스 | 모델 자유와 교체 |
+| 호스트 / Host | 루팅한 Android, 커널 수준 root | 셸과 시스템 콜 / shell and syscalls |
+| OS | Ubuntu chroot (진짜 chroot, proot 아님) | 완전한 Linux 유저랜드 / full Linux userspace |
+| 에이전트 / Agent | 런타임 + 도구 호출 프로토콜 | 계획·실행·검증 / plan, execute, verify |
+| 메모리 / Memory | 3계층: 런타임 주입 → 문서 → 장기 저장소 | 세션 간 연속성 / cross-session continuity |
+| 모델 / Models | 로컬 집계 게이트웨이, 다중 소스 | 모델 자유와 교체 / model freedom, swappable |
 
 ---
 
-## 핵심 설계 결정
+## 핵심 설계 결정 / Key design decisions
 
-**proot 대신 진짜 chroot를 쓰는 이유** — proot은 ptrace로 개입하므로 I/O와 프로세스 생성에 5~10배 오버헤드가 붙습니다. 진짜 chroot는 시스템 콜을 직접 호출합니다. JVM(Ghidra), Node.js 22, Gradle, Rust 타깃 같은 전체 툴체인은 proot 아래에서 아예 뜨지 않거나 쓸 수 없을 만큼 느립니다.
+### proot 대신 진짜 chroot를 쓰는 이유 / Why a real chroot, not proot?
 
-**메모리를 계층화하는 이유** — ①런타임 계층: 매 턴 주입되는 간결한 사실(상한 10 KB)로 핫 컨텍스트를 항상 새롭게 유지 ②문서 계층: 완성된 설계와 조사를 필요할 때 검색 ③장기 계층: 증거와 이력을 의미 기반으로 회수.
+- **성능**: proot은 ptrace로 개입하므로 I/O와 프로세스 생성에 5~10배 오버헤드가 붙습니다. 진짜 chroot는 시스템 콜을 직접 호출합니다.
+- **Performance**: proot intercepts through ptrace, adding 5–10× overhead on I/O and process creation. A real chroot makes direct syscalls.
+- **전체 툴체인이 돕니다**: JVM(Ghidra), Node.js 22, Gradle, Rust 타깃 — proot 아래에서는 아예 뜨지 않거나 쓸 수 없을 만큼 느립니다.
+- **The full toolchain runs**: JVM (Ghidra), Node.js 22, Gradle, Rust targets — under proot these either refuse to start or run too slowly to be usable.
 
-**자기 수리 사례** — 모델 게이트웨이가 스트림을 떨어뜨리기 시작했습니다. AI가 원인을 추적해, 업스트림 SSE 오류 코드가 '소프트 레이트 리밋' 범주로 매핑되지 않아 재시도 로직이 데이터 소스를 바꾸지 않는다는 점을 찾아냈습니다. 해당 줄을 고치고, 다시 빌드하고, 검증했습니다. 사람은 개입하지 않았습니다.
+### 메모리를 계층화하는 이유 / Why tiered memory?
+
+1. **런타임 계층 / Runtime tier** — 매 턴 주입되는 간결한 사실(상한 10 KB)로 핫 컨텍스트를 항상 새롭게 유지 / Compact facts injected every turn (10 KB cap), keeping hot context fresh
+2. **문서 계층 / Document tier** — 완성된 설계와 조사를 필요할 때 검색 / Full-length designs and research, retrieved on demand
+3. **장기 계층 / Long-term tier** — 증거와 이력을 의미 기반으로 회수 / Evidence and history, semantic recall
+
+### 자기 수리 사례 / Self-repair example
+
+모델 게이트웨이가 스트림을 떨어뜨리기 시작했습니다. AI가 원인을 추적해, 업스트림 SSE 오류 코드가 '소프트 레이트 리밋' 범주로 매핑되지 않아 재시도 로직이 데이터 소스를 바꾸지 않는다는 점을 찾아냈습니다. 해당 줄을 고치고, 다시 빌드하고, 검증했습니다. 사람은 개입하지 않았습니다.
+
+The model gateway started dropping streams. The AI traced the root cause: an upstream SSE error code was not mapped to the "soft rate limit" category, so the retry logic never rotated data sources. It located the source line, wrote a patch, rebuilt, and verified. No human in the loop.
 
 ---
 
-## 이 구성으로 할 수 있는 것
+## 이 구성으로 할 수 있는 것 / What this form factor can do
 
 - **리버스 엔지니어링 전 과정을 기기 안에서 완결** — 언팩 → 디컴파일 → 패치 → 재서명 → 검증
+- **Full reverse-engineering loop closed on-device** — unpack → decompile → patch → re-sign → verify
 - **서비스 편성과 상시 유지** — 다중 프로세스 감독, 부팅 자동 기동, 장애 자동 복구
+- **Service orchestration and keep-alive** — multi-process supervision, boot autostart, crash recovery
 - **세션을 넘는 작업 기억** — 오늘의 세션이 지난주의 결정과 그 배경의 교훈을 기억합니다
+- **Cross-session working memory** — today's session remembers last week's decisions and the lessons behind them
 
 ---
 
-## 호스트 공존 설계
+## 호스트 공존 설계 / Host coexistence design
 
 이 이중 구성의 어려운 점은 '돌리는 것'이 아니라 '돌린 뒤에도 호스트를 평범한 스마트폰으로 쓸 수 있는 것'입니다. 세 가지 공학적 결정:
 
-1. **데이터와 모듈 디렉터리 분리** — 런타임 데이터를 모듈 디렉터리 밖에 둡니다. 따로 백업할 수 있고, 다중 인스턴스가 가능하며, 업그레이드해도 데이터가 사라지지 않습니다
-2. **권한 부여 면의 수렴** — root 권한 부여는 전용 브리지를 거칩니다. 호스트 계층에 범용 `su` 바이너리를 남기지 않고, 승격마다 감사할 수 있습니다
-3. **서비스 형태 자동 기동** — 호스트 측 구성 요소는 상주 시스템 서비스로 동작하고 부팅 시 자동으로 뜹니다. 수동 조작이 필요 없습니다
+The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:
+
+1. **데이터와 모듈 디렉터리 분리 / Data decoupled from the module dir** — 런타임 데이터를 모듈 디렉터리 밖에 둡니다. 따로 백업할 수 있고, 다중 인스턴스가 가능하며, 업그레이드해도 데이터가 사라지지 않습니다 / Runtime data lives outside the module directory — independently backupable, multi-instance capable, survives upgrades
+2. **권한 부여 면의 수렴 / Narrowed authorization surface** — root 권한 부여는 전용 브리지를 거칩니다. 호스트 계층에 범용 `su` 바이너리를 남기지 않고, 승격마다 감사할 수 있습니다 / Root authorization flows through a dedicated bridge; no generic `su` binary on the host, every elevation auditable
+3. **서비스 형태 자동 기동 / Service-mode autostart** — 호스트 측 구성 요소는 상주 시스템 서비스로 동작하고 부팅 시 자동으로 뜹니다. 수동 조작이 필요 없습니다 / Host-side components run as persistent system services, auto-started at boot, with zero manual user action
 
 셋 다 공학적으로 정당한 이유(백업 가능·감사 가능·재현 가능)로 성립합니다. 부수 효과로 '환경 베이스라인이 모두에게 주어지는 기본값이 아니게' 되므로, 기본 베이스라인을 기준으로 판정하는 앱이 오판하지 않게 되고 일상 앱과 워크스테이션이 **한 기기에서 공존**합니다. 결제, QR 스캔, Ghidra 빌드가 서로 방해하지 않습니다.
 
-절차는 [English 판 §4](README.en.md#4-coexistence-tuning)를 참고하세요.
+**이 세 가지 결정의 진짜 목적은 '완성형'입니다**: 끝나고 나면 '이상한 것을 넣은 시험기'가 아니라 일상의 주력 기기가 됩니다. 내야 할 결제는 통하고, 읽어야 할 QR은 읽히고, 돌려야 할 빌드는 돌아갑니다 — 같은 한 대 위에서 동시에. 이것이 이 구성의 종점이고, 만지는 일 자체가 목적이 아닙니다.
+
+**What these three decisions are really for is the finished form**: afterwards it is no longer "a test phone with odd things installed" but an everyday primary device. That is the end state, not the tinkering.
+
+Each of the three stands on its own engineering merit: backupable, auditable, reproducible. The side effect is that the environment baseline is no longer the one everyone gets by default — apps that anchor on that baseline stop misjudging the device, so everyday apps and the workstation **share one phone**: payments, QR scans and Ghidra builds without interfering.
+
+절차는 아래 '조립 절차 상세' §4를 참고하세요.
+
+Procedures are in **Build notes §4** below.
 
 ---
 
-## 실측 소비전력
+## 실측 소비전력 / Measured power profile
 
 배터리 인터페이스 직접 판독(8300 mAh, 건강도 100%):
 
-| 시나리오 | 전류 | 전력 | 예상 가동 |
+Read directly from the battery interface (8300 mAh, 100% health):
+
+| 시나리오 / Scenario | 전류 / Current | 전력 / Power | 예상 가동 / Runtime est. |
 |---|---|---|---|
-| 깊은 대기(에이전트 상주, 화면 꺼짐) | 250–650 µA | 1–3 mW | 수 주 |
-| AI 세션 중(편성 + 네트워크 왕복) | 약 400–600 mA | 1.5–2.5 W | 3–5 h |
-| 단일 코어 최대 부하(컴파일/분석) | 약 900 mA | 약 4 W | — |
-| Ghidra 중분석(멀티코어 JVM) | — | 4–6 W | 약 1.5 h |
+| 깊은 대기(에이전트 상주, 화면 꺼짐) / Deep idle (agent resident, screen off) | 250–650 µA | 1–3 mW | 수 주 / weeks |
+| AI 세션 중(편성 + 네트워크 왕복) / Active AI session (orchestration + network) | 약 400–600 mA | 1.5–2.5 W | 3–5 h |
+| 단일 코어 최대 부하(컴파일/분석) / Single-core full load (compile/analysis) | 약 900 mA | 약 4 W | — |
+| Ghidra 중분석(멀티코어 JVM) / Ghidra heavy analysis (multi-core JVM) | — | 4–6 W | 약 1.5 h |
 
-**요점:** 상주해 있되 아무 일도 하지 않는 에이전트의 소모는 밀리와트급입니다. 기기는 원래의 깊은 대기 수준으로 돌아가며, 일반 기기보다 전기를 더 먹지 않습니다. 무거운 작업에만 전력을 쓰지만 그것은 '워크스테이션 모드'입니다. 전원을 꽂아 끝내고, 끝나면 뽑습니다. 상시 상태가 아닙니다.
+**요점 / Key takeaways:**
 
----
-
-## 대가(솔직하게)
-
-- 루팅 때문에 일부 금융·은행 앱은 무결성 검사에 실패합니다. 저울질이 필요합니다
-- 유지보수는 본인 몫입니다. 커널 호환성, 의존성 관리, 메모리 회수 전부
-- 사례가 드물어 StackOverflow에 답이 없습니다. 전부 직접 파고들어야 합니다
-- **벽돌이 될 수 있는 기기입니다.** 주 사용 기기에서는 시도하지 말고, 예비 기기에서 복구 절차를 한 번 직접 밟아 두세요
+- **이 구성의 전력 이점: 상주해 있되 아무 일도 하지 않는 에이전트의 소모는 밀리와트급** — 에이전트 프로세스가 살아 있어도 아무것도 하지 않으면 기기는 원래의 깊은 대기 하한으로 돌아갑니다. 일반 기기보다 전기를 더 먹지 않습니다 / The form factor's power advantage: a resident-but-idle agent costs milliwatts — the phone returns to deep-idle baseline, no more drain than a stock phone
+- **무거운 작업에만 전력을 씁니다** — Ghidra나 컴파일은 1.5시간 정도의 한 방입니다. 이는 '워크스테이션 모드'로, 전원을 꽂아 끝내고, 끝나면 뽑습니다. 상시 상태가 아닙니다 / Heavy power only for heavy work: Ghidra/compile jobs last ~1.5 h bursts — workstation mode, plug in, finish, exit; not a persistent state
+- 일상적 사용(AI 세션 + 대기 혼합)이면 하루 종일 갑니다. 지속적 중분석에는 외부 전원을 권합니다 / Mixed daily usage (AI sessions + idle) lasts a full day with ease; sustained heavy analysis wants external power
 
 ---
 
-## 조립 절차(요약)
+## 대가(솔직하게) / The costs (honest)
 
-1. **호스트 측 모듈 계층** — 모듈 관리자에서 두 개 설치합니다. **Ubuntu Chroot**(v4.x)와 **AI Mobile Use**(모듈 파일 `agent_mobile_use_0.8.6_fluidcloud`, 패키지명 `com.agent.mobileuse`). 후자의 업스트림은 `guzhou079-arch/deepseek-harness-android`입니다
-2. **chroot 수명주기** — 시작/중지/백업을 전용 앱에서 관리. 마운트와 네임스페이스 로그가 실시간 출력되고, 부팅 자동 기동은 체크 하나
-3. **공존 조정** — 위 세 항목(데이터 경로 분리, 권한 브리지, 서비스 자동 기동)
-4. **가상 디스플레이 테스트** — 대상 앱을 격리된 보조 화면에서 띄워 관찰·조작. 메인 화면은 점유되지 않습니다
-5. **호스트는 일상 스마트폰 그대로** — 런처, 상용 앱, 시스템 모니터링 그대로. AI는 상태 표시줄 캡슐로 상주
-6. **브라우저 내 워크벤치** — 폰 브라우저로 에이전트의 웹 콘솔을 엽니다. 지시·파일·세션이 한 화면에
-7. **모델 연결** — 여러 제공자(로컬 집계 게이트웨이 포함)를 설정하고 언제든 교체
-8. **세션 실행** — 컨텍스트 통계, 에이전트 편성 뷰, 명령 팔레트, 플러그인 마켓, 주문형 도구 로딩
+- **공존 조정 전에는** 일부 금융 앱이 정상적으로 시작되지 않을 수 있습니다. §4의 세 가지 결정은 바로 이를 해결하기 위한 것이고, 끝나면 평소대로 쓸 수 있습니다. 다만 결과는 모델·OS 버전·앱 버전에 따라 다르므로 **직접 검증하세요**. 검증하지 않은 기기에서 일상 주 사용을 바로 대체하지 마세요 / **Before coexistence tuning**, some finance apps may refuse to start. Once §4 is done they work normally — but results vary by model, OS version and app version. **Verify yourself.**
+- 유지보수는 본인 몫입니다. 커널 호환성, 의존성 관리, 메모리 회수 전부 / Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
+- 사례가 드물어 StackOverflow에 답이 없습니다. 전부 직접 파고들어야 합니다 / Rarity means no StackOverflow answers — you debug everything yourself
+- **벽돌이 될 수 있는 기기입니다.** 주 사용 기기에서는 시도하지 말고, 예비 기기에서 복구 절차를 한 번 직접 밟아 두세요 / **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
 
 ---
 
-## 시작 전에 반드시
+## 조립 절차 / Build walkthrough
 
-**이 기기는 소모품입니다. 주 사용 기기에서는 절대 하지 마세요.**
+0에서 1까지. 절차는 모두 공개 기술이고, 어려운 점은 통합의 규율입니다.
 
-루팅, 커널 모듈, 마운트 변조, 상주 워치독까지 포함하는 계획은 벽돌이 될 수 있는 기기에서의 실험입니다. 에이전트의 조작 실수 한 번, 마운트 복구가 빗나간 한 번, zygote를 잘못 죽인 한 번으로 잃는 것은 연락처와 은행 앱과 채팅 기록이 들어 있는, 당신의 유일한 스마트폰입니다.
+Zero to one. Every step is public knowledge; the hard part is integration discipline.
 
-**예비 기기를 쓰세요.** 이 문서의 기기는 OnePlus Ace 6T를 시험 전용으로 쓴 것이며, 주 사용 기기는 건드리지 않았습니다.
+1. **호스트 측 모듈 계층 / Host-side module layer** — 모듈 관리자에서 두 개 설치: chroot 수명주기 관리와 이 구성의 호스트 브리지
+   ![모듈 관리자(chroot 관리와 브리지)](docs/screenshots/01-module-manager.jpg)
+2. **chroot 수명주기 / chroot lifecycle** — 시작/중지/백업을 전용 앱에서 관리. 마운트와 네임스페이스 로그가 실시간 출력되고, 부팅 자동 기동은 체크 하나
+   ![Ubuntu chroot 관리자](docs/screenshots/02-ubuntu-chroot-manager.jpg)
+3. **공존 조정 / Host coexistence tuning** — 위 세 항목(데이터 경로 분리, 권한 브리지, 서비스 자동 기동)을 조정
+   Tune the three coexistence levers (separated data path, dedicated auth bridge, service autostart — see above)
+4. **가상 디스플레이 테스트 / Virtual display for testing** — 대상 앱을 격리된 보조 화면에서 띄워 관찰·조작. 메인 화면은 점유되지 않습니다
+   ![가상 디스플레이 모니터 패널이 있는 웹 UI](docs/screenshots/04-web-ui-virtual-display.jpg)
+5. **호스트는 일상 스마트폰 그대로 / The host stays a daily phone** — 런처, 상용 앱, 시스템 모니터링 그대로. AI는 상태 표시줄 캡슐로 상주
+   ![상태 캡슐이 있는 호스트 홈 화면](docs/screenshots/11-host-home-a.jpg)
+6. **브라우저 내 워크벤치 / Browser-based workbench** — 폰 브라우저로 에이전트의 웹 콘솔을 엽니다. 지시·파일·세션이 한 화면에
+   ![웹 UI 시작 화면](docs/screenshots/03-web-ui-start.jpg)
+7. **모델 연결 / Model onboarding** — 여러 제공자(로컬 집계 게이트웨이 포함)를 설정하고 언제든 교체
+   ![모델 제공자 설정](docs/screenshots/08-model-providers.jpg)
+8. **세션 실행 / Sessions in flight** — 컨텍스트 통계, 에이전트 편성 뷰, 명령 팔레트, 플러그인 마켓, 주문형 도구 로딩
+   ![명령 팔레트](docs/screenshots/10-command-palette.jpg)
+   ![컨텍스트 통계](docs/screenshots/05-context-stats.jpg)
+   ![에이전트 편성 뷰](docs/screenshots/06-agent-fleet.jpg)
+   ![플러그인 마켓](docs/screenshots/07-plugin-market.jpg)
+   ![주문형 도구 상자](docs/screenshots/09-lazy-toolbox.jpg)
+
+---
+
+## 조립 절차 상세 / Build notes
+
+위 여덟 단계는 골격입니다. 여기서부터는 각 단계에서 실제로 사람이 막히는 지점을 씁니다. **시작 전에 0절을 읽으세요.**
+
+The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
+
+### 0. 예비 기기에서 조립하고, 안정되면 그 기기가 일상 기기가 됩니다 / Build on a spare — then it becomes the daily phone
+
+먼저 목표를 분명히 합니다: **제대로 마무리하면, 최종적으로는 안정적이고 안전하며 주 사용 기기로 쓸 수 있는 일상 기기가 됩니다.** 결제, QR 스캔, 은행, 연락처, 채팅 — 전부 같은 스마트폰 위에서 돌아갑니다. 이 문서의 OnePlus Ace 6T는 §4 조정을 모두 마친 뒤 바로 그 기준으로 쓰이고 있습니다.
+
+The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.**
+
+다만 **구축 단계**와 **운영 단계**는 다릅니다. 구분하세요:
+
+- **구축 단계**: 루팅, 모듈 설치, 마운트 변경, 워치독 — 벽돌이 될 수 있는 기기에서의 실험입니다. 실수 한 번이면 잃는 것은 연락처와 채팅 기록. 그래서 구축은 예비 기기에서 하고, 주 사용 기기는 건드리지 않습니다.
+- **운영 단계**: §4의 세 가지 공존 결정을 끝내고 수용 체크리스트를 모두 통과하면, 기기는 '일상의 주력' 상태로 돌아갑니다. 주머니에 넣는 것은 이 단계입니다.
+
+The **build phase** and the **run phase** are different things. Build on a spare; ship to daily only after the checklist passes.
+
+**이 문서의 기기**: OnePlus Ace 6T. 구축과 조정 동안은 예비 기기로, 완성 후에는 일상 기기로 사용합니다.
+
+**The device documented here**: a OnePlus Ace 6T, used as the spare during build and tuning, then used as a daily phone afterwards.
+
+Rules before anything else: **this phone is expendable. Do not use your daily driver.**
+
+If the plan involves root, kernel modules, mount tampering, and a resident watchdog process, you are experimenting on a device that can brick. One bad agent action, one misaimed mount repair, one killed zygote, and what you lose is the only phone carrying your contacts, banking apps and chat history. Parameters can look correct and still go wrong on real hardware.
+
+**Use a spare phone.** The device documented here is a OnePlus Ace 6T kept exclusively as the test unit. The daily driver was never touched.
 
 구체적으로:
 
@@ -128,83 +217,343 @@ Android (루팅)
 - 잃을 수 없는 것은 두지 마세요. 주 계정을 올리지 말고, 유일한 2단계 인증 기기로 쓰지 마세요
 - 복구 절차를 종이에 적어 두세요(복구 패키지, fastboot 명령, 필요한 키 조합). 새까만 화면을 앞에 두고 검색할 기분은 나지 않습니다
 
-**이 문서의 기기**
+- Walk the whole recovery chain on the spare phone once — flashing, fastboot, unbrick. A phone you can un-brick yourself is a spare phone; anything less is your daily driver with extra steps.
+- Never put anything you cannot lose on it: no primary account, not the sole second-factor device.
+- Write the recovery steps down before you start (unbrick package, fastboot commands, key combos). You will not be in the mood to search for them while staring at a black screen.
 
-| 항목 | 값 |
+**이 문서의 기기 / The device documented here**
+
+| 항목 / Item | 값 / Value |
 |---|---|
-| 모델 | **OnePlus Ace 6T** |
-| 위치 | **예비 기기·전용 시험기**. 일상 통신과 결제를 싣지 않음 |
-| OS | ColorOS (OPPO 계열) |
-| root | KernelSU 계열(SukiSU 브랜치), 커널 수준 |
+| 모델 / Model | **OnePlus Ace 6T** |
+| 위치 / Role | **예비 기기·전용 시험기**. 일상 통신과 결제를 싣지 않음 / **spare unit, dedicated test device** — no daily comms, no payment apps |
+| OS | ColorOS (OPPO 계열 / OPPO family) |
+| root | KernelSU 계열(SukiSU 브랜치), 커널 수준 / KernelSU family (SukiSU branch), kernel level |
 
-**다른 브랜드는 직접 응용하세요**
+**다른 브랜드는 직접 응용하세요 / Other brands: adapt, don't copy**
 
 이 문서의 구현은 OPPO 계열의 세 가지에 묶여 있습니다. 다른 기기에서는 셋 다 바뀝니다.
 
-| 능력 | OPPO 계열(이 문서) | 다른 브랜드 |
+The specifics here bind to three things that are OPPO-family. On another brand all three change:
+
+| 능력 / Capability | OPPO 계열(이 문서) | 다른 브랜드 / Other brands |
 |---|---|---|
-| 상태 표시줄 캡슐 | Fluid Cloud(유체운) | Xiaomi/Redmi=포커스 알림, vivo/iQOO=아톰 알림, Huawei/Honor=라이브 윈도, Samsung=Now Bar. **API가 제각각이고 공통 계층이 없습니다** |
-| 모듈 관리자 | KernelSU 계열(SukiSU / ReSukiSU / APatch 호환) | Magisk 계열은 명령이 같아도 경로와 SELinux 정책이 다릅니다. `service.d`를 비활성화한 커스텀 ROM도 있습니다 |
-| 자동 기동 시점 | 커널 `service.d`가 이른 시점에 실행 | 일부 기기는 벤더 서비스 덮어쓰기 순서가 추가되어 실행 지점을 실기에서 확인해야 합니다 |
+| 상태 표시줄 캡슐 / status capsule | Fluid Cloud(유체운) | Xiaomi/Redmi=포커스 알림, vivo/iQOO=아톰 알림, Huawei/Honor=라이브 윈도, Samsung=Now Bar. **API가 제각각이고 공통 계층이 없습니다** / Different APIs, no common layer |
+| 모듈 관리자 / module manager | KernelSU 계열(SukiSU / ReSukiSU / APatch 호환) | Magisk 계열은 명령이 같아도 경로와 SELinux 정책이 다릅니다. `service.d`를 비활성화한 커스텀 ROM도 있습니다 / Magisk uses the same commands but different paths and SELinux policy; some custom ROMs disable `service.d` |
+| 자동 기동 시점 / autostart timing | 커널 `service.d`가 이른 시점에 실행 | 일부 기기는 벤더 서비스 덮어쓰기 순서가 추가되어 실행 지점을 실기에서 확인해야 합니다 / some devices add vendor service override ordering — verify on hardware |
 
-**응용 방법** — 범용 안내서를 찾지 마세요. 없습니다. 다음 순서로 실기에서 확인합니다.
+**응용 방법 / How to adapt**
 
-1. **애초에 루팅이 되는가** — 커널 소스가 공개되었는지, 기존 GKI나 제3자 커널 빌드가 있는지. 없으면 시작하지 않습니다
-2. **캡슐을 넘겨받을 수 있는가** — 캡슐 알림 구조를 한 번 관찰하고, 제3자 앱이 등록할 수 있는지 시험합니다. 안 되면 '타일 + 웹 콘솔'로 물러납니다. 진입점 하나를 잃을 뿐 본체는 상하지 않습니다
-3. **자동 기동이 되는가** — `service.d`가 안 먹으면 `init.d` 상당으로 바꾸거나 포그라운드 서비스 앱으로 대체합니다(대가는 배터리와 상주 유지 난이도)
+범용 안내서를 찾지 마세요. 없습니다. 다음 순서로 실기에서 확인합니다.
+
+Do not hunt for a generic guide — there is none. Probe in this order:
+
+1. **애초에 루팅이 되는가** — 커널 소스가 공개되었는지, 기존 GKI나 제3자 커널 빌드가 있는지. 없으면 시작하지 않습니다 / **Can it be rooted at all?** Is the model's kernel source available, is there an existing GKI or third-party kernel build. If not, stop.
+2. **캡슐을 넘겨받을 수 있는가** — 캡슐 알림 구조를 한 번 관찰하고, 제3자 앱이 등록할 수 있는지 시험합니다. 안 되면 '타일 + 웹 콘솔'로 물러납니다. 진입점 하나를 잃을 뿐 본체는 상하지 않습니다 / **Can the capsule be taken over?** Inspect one capsule notification and test whether a third-party app can register one. If not, drop to tile + web console — you lose one entry point, not the system.
+3. **자동 기동이 되는가** — `service.d`가 안 먹으면 `init.d` 상당으로 바꾸거나 포그라운드 서비스 앱으로 대체합니다(대가는 배터리와 상주 유지 난이도) / **Does autostart work?** If `service.d` does nothing, move to an `init.d` equivalent, or fall back to a foreground service app (at the cost of battery life and keep-alive complexity).
 
 **'이 문서와 똑같이' 만들려고 기기를 억지로 비틀지 마세요.** 타일로 콘솔이 열리고, 브라우저로 3080에 닿고, 닫았다 열어도 새 세션이 지난주의 결정을 기억한다 — 이 셋이 성립하면 구성은 성립합니다. 캡슐 이름이 Fluid Cloud인지, APK 이름이 무엇인지는 본질에 영향이 없습니다.
 
+**Do not contort the device to match this document.** Tile opens the console, browser reaches 3080, a new session remembers last week's decisions — those three working is the form factor. Whether the capsule is called Fluid Cloud, and what the APK is named, does not affect the core.
+
+### 1. 호스트 측 두 모듈 / Two host-side modules
+
+이 계층에는 두 구성 요소가 필요하고, 책임은 겹치지 않습니다.
+
+This layer needs two components, with non-overlapping jobs:
+
+| 구성 요소 / Component | 업스트림 / Upstream | 역할 / Role |
+|---|---|---|
+| **Ubuntu Chroot** v4.x | 모듈 관리자에서 설치 / module manager | 완전한 ARM64 Linux 유저랜드, 시작/중지/백업/부팅 자동 기동 / full ARM64 Linux userspace; start/stop/backup/boot autostart |
+| **AI Mobile Use** (`agent_mobile_use_0.8.6_fluidcloud`) | `guzhou079-arch/deepseek-harness-android` (vd_server·GlowService·ToolMain 포함) | 웹 콘솔의 서비스화 + 타일 진입점 + 상태 캡슐 + 가상 디스플레이 / console-as-a-service, tile entry, status capsule, virtual display |
+
+패키지명은 `com.agent.mobileuse`, 모듈 파일은 `agent_mobile_use_0.8.6_fluidcloud`입니다. 관리자에 보이는 디렉터리 이름은 패키징한 사람에 따라 달라집니다 — 이 기기에서는 `harness_fluid_cloud_unified`로 개명되어 있고, 워치독 스크립트의 `MODDIR`도 맞춰야 템플릿 복원이 조용히 실패하지 않습니다.
+
+The package name is `com.agent.mobileuse`; the module file is `agent_mobile_use_0.8.6_fluidcloud`. The directory name you see in the manager depends on whoever packaged it — on this device it was renamed to `harness_fluid_cloud_unified`, so `MODDIR` in the watchdog script must follow it or template restoration silently fails.
+
+세 개의 진입점 / Three entry points:
+
+- **퀵 설정 타일 / Quick-setting tile** — 컨트롤 센터에서 한 번 눌러 콘솔 열기 / one tap in the control centre opens the console
+- **상태 표시줄 캡슐 / Status-bar capsule** — 서비스 상태를 상시 표시하고 탭으로 열기. 에이전트 작업 중에는 페이지를 넘길 수 있는 답장 카드가 떠오름 / persistent service state, tap to open; a paged reply card surfaces while the agent works
+- **가상 디스플레이 / Virtual display** — 에이전트는 격리된 보조 화면에서 대상 앱을 조작하고, 메인 화면은 점유하지 않음 / the agent drives target apps on an isolated secondary display; your main screen stays yours
+
+**둘은 반드시 함께 설치하고 함께 부팅 자동 기동해야 합니다.** chroot가 유저랜드를, 셸이 진입점과 기동 순서를 맡습니다. 하나만 있으면 반쪽입니다.
+
+**They ship together.** chroot owns the userspace; the shell owns entry points and launch ordering. Either one alone is broken.
+
+이 기기에서는 업스트림을 개조했습니다. `com.agent.mobileuse`는 여기서 **상호작용 기반 시설**을 맡습니다: 워치독, su 브리지, 웹 윈도, 캡슐, 가상 디스크가 모두 여기 관할이고, 가끔 화면을 가져가는 것은 설계된 동작이지 버그가 아닙니다. 다만 뒤집어 말하면, **에이전트가 adb나 접근성으로 메인 화면을 가져가서는 안 됩니다.** 전자는 호스트 구성 요소 자신의 동작이고, 후자는 에이전트의 월권입니다.
+
+The upstream has been modified here. On this device `com.agent.mobileuse` is the **interaction infrastructure**: watchdog, su bridge, web window, capsule, virtual disk all belong to it, so occasional screen takeover is by design, not a bug. The flip side matters just as much: **the agent must never grab the main screen via adb or accessibility.** One is the host component acting on its own; the other is the agent overstepping.
+
+### 2. chroot 안에 DSH 설치 / Installing DSH inside the chroot
+
+chroot가 올라오면 내부에 Node.js 22를 설치한 뒤:
+
+With the chroot up, install Node.js 22 inside it, then:
+
+```sh
+npm i -g @deepseek-ai/dsh
+dsh --profile web --port 3080 --no-open
+```
+
+`--no-open`은 필수입니다. 폰 chroot 안에는 띄울 기본 브라우저가 없습니다. 붙이지 않으면 기동이 '브라우저를 열려는' 단계에서 멈춥니다.
+
+`--no-open` is not optional. There is no default browser to launch from inside a phone chroot; without it, startup blocks on the attempt.
+
+콘솔은 `127.0.0.1`에서만 대기합니다. 폰 자체 브라우저로 `http://127.0.0.1:3080`을 열거나, 타일/캡슐로 바로 들어갑니다.
+
+The console binds to `127.0.0.1` only. Reach it from the phone's own browser at `http://127.0.0.1:3080`, or straight through the tile or capsule.
+
+### 3. 먼저 설치할 두 플러그인 / Two plugins to install first
+
+| 플러그인 / Plugin | 목적 / Purpose |
+|---|---|
+| **dsh-local-no-auth** | 루프백에서만 재로그인 생략 / skip repeated login on loopback only |
+| **dsh-mnemon** | 3계층 메모리: 런타임 주입 → 문서 → 장기 저장소 / three-tier memory: runtime injection → documents → long-term store |
+
+**dsh-local-no-auth는 `127.0.0.1`에서 대기하는 동안에만 의미가 있습니다.** 공인 바인딩을 켠 날에는 먼저 이것을 끄세요. 그러지 않으면 같은 서브넷의 누구나 당신의 에이전트를 조작할 수 있습니다.
+
+**dsh-local-no-auth only makes sense while bound to `127.0.0.1`.** The day you enable public binding, disable it first — otherwise anyone on the subnet can drive your agent.
+
+두 번째는 어떤 모델을 고르는지보다 훨씬 중요합니다. 오늘 연 세션이 지난주의 결정을 기억하는지를 결정하는 것이 이것입니다. 이 구성에서 가장 많이 간과되고, 실제 경험을 가장 크게 바꾸는 계층입니다.
+
+The second one matters far more than which model you pick. It decides whether today's session still knows what you decided last week. It is the most overlooked layer here, and the one that changes the experience most.
+
+설치 후 `dsh --profile web`을 재시작하세요. 생존 확인 방법: 새 세션의 시스템 프롬프트에 런타임 메모리 스냅숏 절이 나와야 합니다. 없으면 로드되지 않은 것입니다.
+
+Restart `dsh --profile web` after installing. Liveness check: a new session's system prompt should contain the runtime memory snapshot section. If it is missing, the plugin is not loaded.
+
+### 4. 공존을 위한 조정 / Coexistence tuning
+
+이 구성에서 가장 먼저 부딪히는 벽입니다.
+
+This is the first wall you hit.
+
+순정 Ubuntu Chroot 모듈은 '클린 설치'를 전제로 설계되었습니다: 고정된 하나의 경로, 범용 마운트 세트, 표준 인가 경로. 단일 기기 실험이라면 문제없습니다. 폰을 **실사용 워크스테이션**으로 만드는 순간 두 가지 충돌이 나타납니다.
+
+The stock Ubuntu Chroot module is built for a clean install: one fixed path, one generic mount set, one standard authorization route. Fine for a single-machine experiment. Once the phone is a **working station**, two conflicts appear:
+
+- **모듈 업그레이드와 데이터 소유권의 충돌** — 데이터가 모듈 디렉터리 안에 있어 업그레이드 시 덮어써집니다. 백업도 떼어낼 수 없습니다 / **Module upgrades vs. data ownership** — data sits inside the module directory and gets overwritten on upgrade; backups cannot be separated out
+- **무결성 베이스라인을 가진 상용 앱** — 많은 앱이 '알려진 경로/알려진 마운트 서명/알려진 인가 산출물'을 환경 베이스라인으로 삼고, 일치하지 않으면 기동을 거부합니다 / **Commodity apps with integrity baselines** — many apps treat "known path / known mount signature / known authorization artifact" as the environment baseline, and refuse to start when the baseline does not match
+
+나머지 절반은 '앱이 심술을 부리는' 것이 아니라, 앱이 자기들 베이스라인으로 판정하는 것뿐입니다. 바꿀 수 있는 쪽은 내 쪽뿐입니다.
+
+The other half is not "apps being hostile" — they judge by their own baseline. The only side you can change is yours.
+
+#### 4.1 데이터를 모듈 디렉터리에서 분리하기 / Decouple data from the module directory
+
+**이유**: 모듈 디렉터리는 '코드', `rootfs`는 '데이터'입니다. 둘을 묶으면 업그레이드에 데이터가 사라지고, 백업은 모듈 전체 복사가 되고, 다중 인스턴스는 불가능해집니다.
+
+**The reason**: the module directory is code; `rootfs` is data. Bundling them means upgrades destroy data, backups require whole-module copies, and multiple instances become impossible.
+
+```sh
+# 1) 서비스 정지(chroot 먼저, 그다음 워치독. 반대로 하면 chroot를 다시 띄웁니다)
+<module-manager> stop
+
+# 2) rootfs 이전(소유권과 권한 유지)
+mkdir -p /data/ws
+mv /data/adb/ubuntu-chroot/rootfs /data/ws/rootfs
+
+# 3) 하드코딩된 경로 전부 수정 — 가장 많이 빠지는 단계
+grep -rn "ubuntu-chroot/rootfs" /data/adb/service.d /data/adb/modules
+
+# 4) 기동 후 마운트 지점이 새 경로를 가리키는지 확인
+<module-manager> start
+mount | grep /data/ws/rootfs
+```
+
+**가장 많이 빠지는 것은 3번입니다.** 경로는 모듈 자체의 `chroot.sh`에만 있는 것이 아니라, 워치독·자동 기동 스크립트·백업 스크립트가 각각 하드코딩하고 있습니다. 옮기기 전에 `grep -rn`으로 전체를 훑으세요. 하나를 놓치면 '서비스는 뜨는데 절반이 죽어 있는' 상태가 됩니다.
+
+**Step 3 is the one people skip.** The path is not only in the module's own `chroot.sh` — watchdogs, autostart scripts and backup scripts each hardcode their own copy. `grep -rn` the whole thing before moving. Miss one and the service comes up with half its features dead.
+
+**부산물로서**: 이전 후 런타임 데이터는 '모두가 설치하는 기본 위치'가 아니게 됩니다. 이것은 추가 수단이 아니라 경로 분리의 자연스러운 결과입니다. 어차피 유지보수를 위해 옮기는 것이니, 베이스라인 불일치도 덤으로 사라질 뿐입니다.
+
+**A side effect, not a technique**: after the move, runtime data no longer sits at the one location everyone installs to. You were moving it anyway for maintainability; the baseline mismatch simply stops happening as a consequence.
+
+**롤백**: `mv`로 되돌리고, 경로를 복원하고, 재시작. 상태가 없어 언제든 되돌릴 수 있습니다.
+
+**Rollback**: `mv` it back, restore the paths, restart. Stateless, reversible at any point.
+
+#### 4.2 인가 면 좁히기 / Narrow the authorization surface
+
+**이유**: 호스트 계층에 범용 `su` 바이너리를 두는 것은 기기 위 모든 프로세스에 감사되지 않는 root 진입점을 열어 두는 것입니다. 그 바이너리를 찾은 앱은 누구나 승격할 수 있고, 나중에 누가 했는지도 추적할 수 없습니다. 전용 브리지로 바꾸면 인가 면이 하나의 경로로 모이고, 로그가 남고, 호출자를 특정할 수 있고, 언제든 끊을 수 있습니다. 최소 권한 원칙 그 자체입니다.
+
+**The reason**: a generic `su` binary on the host is an unaudited root entry point for every process on the device — any app that finds it can elevate, and you cannot reconstruct who did. Replace it with a dedicated bridge and the authorization surface collapses to one channel: loggable, attributable, switchable. This is ordinary least-privilege.
+
+| 요점 / Point | 방법 / How |
+|---|---|
+| 단일 진입 / single entry | 브리지만 승격 가능. PATH에 범용 `su` 없음 / only the bridge elevates; no generic `su` on PATH |
+| 호출자 신뢰 / caller trust | 패키지명과 서명으로 호출자 검증 / the bridge validates callers by package name and signature |
+| 전량 감사 / full audit | 승격마다 시각·호출자·명령·결과 기록 / timestamp, caller, command and result per elevation |
+| 킬 스위치 / kill switch | 스위치 하나로 모든 승격 차단. 제거 불필요 / one switch cuts all elevation, no uninstall needed |
+| 최소 능력 / least capability | 필요한 동작(명령 실행, 파일 읽기/쓰기)만 노출. 완전한 셸은 노출 안 함 / expose only the actions you need, never a full shell |
+
+실제로는 보통 이렇게 됩니다: 상주 서비스가 root를 보유하고 로컬 소켓 또는 `127.0.0.1`에서만 대기하며, 클라이언트는 `su -c` 대신 그것을 호출합니다. 브리지 자체는 §4.3과 같은 방식으로 상주시킵니다.
+
+In practice: a resident service holds root and listens on a local socket or `127.0.0.1` only; clients call it instead of `su -c`. The bridge is kept alive the same way as §4.3.
+
+**주의**: 브리지의 허용 목록은 보안 경계이지 편의 설정이 아닙니다. '아무 호출자나 통과'로 열면, 방금 좁힌 인가 면을 그대로 되돌려주는 셈입니다.
+
+**Note**: the bridge's allowlist is a security boundary, not a convenience setting. Opening it to "any caller" hands back the entire surface you just narrowed.
+
+#### 4.3 서비스 형태 자동 기동 / Service-mode autostart
+
+**이유**: 수동 탭, 포그라운드 상주 유지, 'N분마다 재시작'은 모두 자동 기동이 아닙니다. 한 번 재시작하면 전부 사라집니다. 커널의 서비스 디렉터리는 가장 먼저 실행되고 어떤 앱에도 의존하지 않습니다.
+
+**The reason**: manual taps, foreground keep-alive and "restart every N minutes" are not autostart — one reboot clears all of it. The kernel's service directory runs earliest and depends on no app.
+
+```sh
+# 여기에 두면 init이 부팅 시 직접 실행합니다. 어떤 앱도 관여하지 않습니다
+/data/adb/service.d/<your-name>.sh
+chmod 755 /data/adb/service.d/<your-name>.sh
+```
+
+세 가지 필수 요건 / Three hard requirements:
+
+1. **멱등이어야 합니다** — 생존 확인 후 기동. 부팅 시 이미 돌고 있을 수 있습니다(수동으로 띄운 것, 지난번 잔여). 무조건 하나 더 띄우면 두 인스턴스가 포트를 두고 싸웁니다 / **Idempotent** — check liveness, then start. Something may already be running; blindly starting another gives two instances fighting for the port.
+2. **스스로 기다려야 합니다** — 부팅 직후에는 chroot가 아직 마운트되지 않았습니다. 준비 완료를 폴링하세요. `sleep 5`로 걸면 안 됩니다 / **Self-waiting** — the chroot is not mounted yet at boot. Poll for readiness; never `sleep 5` and hope.
+3. **스스로 로그를 쓰고 로테이션해야 합니다** — 무인으로 한 달 돌리면 로그가 파티션을 채웁니다 / **Self-logging with rotation** — a month unattended will fill the partition.
+
+**디렉터리 함정**: `service.d`가 실행하는 것은 **최상위** `*.sh`뿐입니다. 하위 디렉터리에 둔 스크립트는 결코 실행되지 않습니다. 잘 정돈된 하위 디렉터리 구성은 잘 정돈된 채로 한 번도 뜨지 않는 구성입니다. 최상위에 두거나, 전달 스크립트를 최상위에 남기세요.
+
+**Directory gotcha**: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run. A tidy subdirectory layout is a tidy way to never start. Put it at the top level, or leave a forwarder there.
+
+**순서가 중요합니다**: 4.1(경로) → 4.3(자동 기동) → 마지막에 4.2(인가). 반대로 하면 처음 두 개를 편집할 경로가 자신에게 없어집니다.
+
+**Order matters**: 4.1 (path), then 4.3 (autostart), finally 4.2 (authorization). Reverse it and you will find yourself with no usable channel to edit the first two.
+
+**결과는 자기 책임입니다.** 이 셋은 부팅 체인과 인가 체인을 건드립니다. 실패의 모습은 '부팅이 안 된다' 또는 '아무것도 안 뜬다'입니다. 먼저 백업하고, 한 단계씩 검증하고, 셋을 동시에 바꾸지 마세요.
+
+**You own the consequences.** These three touch the boot chain and the authorization chain; the failure mode is "does not boot" or "nothing starts". Back up first, verify each step, and do not change all three at once.
+
+### 5. 워치독의 실제 작성법 / Writing the watchdog
+
+상시 유지는 '일정 간격 재시작'으로 되지 않습니다. 이 기기의 워치독(`bin/watchdog.sh`, host-side guard)이 치른 대가를 먼저 공유합니다.
+
+Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`bin/watchdog.sh`, host-side guard) has already paid for these lessons:
+
+**아키텍처 철칙: chroot 안에 데몬을 두지 않는다.** 자동 기동, 상시 유지, 생존 확인, 마운트 복구는 모두 Android 측에서 실행하고 `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s`로 들어갑니다. chroot 안에 데몬을 두면 마운트 네임스페이스가 풀리는 순간 함께 죽고, `/dev`도 가져갑니다.
+
+**Architectural rule: zero daemons inside the chroot.** All autostart, keep-alive, liveness checks and mount repairs run on the Android side, entering via `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s`. A daemon living inside the chroot dies with the mount namespace — and takes `/dev` with it.
+
+**단일 인스턴스 잠금은 `mkdir`로. pidfile은 쓰지 않는다.** pidfile은 재부팅을 넘어 남고, PID가 재사용되고, `kill -0`이 성공하고, 다음 인스턴스는 '이미 돌고 있다'고 판단해 종료합니다 — 아무것도 아무것도 감시하지 않는 상태입니다. `mkdir`은 원자적이어서 동시에 하나의 프로세스만 만들 수 있습니다. 만료된 잠금을 빼앗을 때는 `trap`으로 자기 잠금만 지워야 합니다. 그러지 않으면 오래된 인스턴스가 새 인스턴스의 잠금을 지우고 세 번째가 들어옵니다. 실제로 세 개의 워치독이 동시에 돌며 각자 서비스를 띄운 사례가 있습니다.
+
+**Single-instance lock via `mkdir`, never a pidfile.** A stale pidfile survives reboot; the PID gets reused; `kill -0` succeeds; the next instance concludes "already running" and exits — leaving nothing watching anything. `mkdir` is atomic: exactly one process can create it. When seizing an expired lock, the `trap` must remove only your own lock, or the old instance deletes the new instance's lock and a third one walks in.
+
+**생존 확인에 맨 `pgrep -f`를 쓰지 않는다.** 패턴이 자기 자신의 프로세스에 일치합니다. `/proc/$pid/cmdline`을 읽거나, `[b]in/watchdog.sh`의 대괄호 표기로 자기 일치를 피하세요.
+
+**Never run bare `pgrep -f` for liveness.** The pattern matches its own process. Read `/proc/$pid/cmdline`, or use the `[b]in/watchdog.sh` bracket trick to dodge self-matching.
+
+**마운트 복구는 모든 네임스페이스를 돌아야 한다.** 터미널에서 수동으로 띄운 DSH는 holder의 네임스페이스 밖에 있습니다. holder만 고치면 아무것도 안 고친 것입니다. holder, 3080을 대기하는 node, 모든 `dsh --profile` 프로세스를 확인하고 불건전한 것을 고치세요. 각 `mount`에 `timeout 5`를 붙이세요. 그러지 않으면 하나 걸린 네임스페이스가 순회 전체를 멈춥니다.
+
+**Mount repair must walk every namespace.** A DSH started manually from a terminal lives outside the holder's namespace; repairing only the holder repairs nothing. Check the holder, the node listening on 3080, and every `dsh --profile` process — fix whichever is unhealthy. Wrap each `mount` in `timeout 5`, or one hung namespace freezes the whole sweep.
+
+**로그는 스스로 로테이션한다.** 512 KB를 넘으면 마지막 500줄 유지. 무인으로 한 달 돌리면 로그가 파티션을 채웁니다.
+
+**Rotate your own logs.** Above 512 KB keep the last 500 lines. A month of unattended running will fill the partition otherwise.
+
+### 6. 수용 체크리스트 / Acceptance checklist
+
+- 타일 한 번으로 콘솔이 열리고, 캡슐이 서비스 상태를 표시한다 / the tile opens the console in one tap; the capsule shows service state
+- 폰 브라우저로 `127.0.0.1:3080`에 재인증 없이 들어간다 / the phone browser reaches `127.0.0.1:3080` without re-authenticating
+- 닫고 새 세션을 열면 지난주의 결정이 돌아온다 / close it, open a new session, and last week's decisions come back
+- 일상 앱과 chroot 안 빌드가 서로 방해하지 않고 공존한다 / everyday apps and in-chroot builds coexist without interrupting each other
+- 일상에서 쓰는 금융 앱이 정상적으로 시작·사용된다(하나씩 직접 검증하고, 통과하지 못하면 §4로 돌아간다) / the finance apps you actually use start and work normally (verify each one yourself; if not, go back to §4)
+- 화면을 끄고 10분이면 대기가 밀리와트급으로 돌아간다 / ten minutes screen-off drops back to milliwatt idle
+- 전원을 뽑고 재부팅해도 전 체인이 수동 조작 없이 뜬다 / unplug, reboot, and the whole chain comes up with no manual taps
+
 ---
 
-## 실측 증거
+## FAQ
+
+**Q: 왜 PC를 쓰지 않는가? / Why not a PC?**
+
+형태의 자유: 연산이 모자라면 편성하고, 화면이 작으면 원격한다. 주머니 속 호스트는 책상 위 호스트보다 더 자주 함께 있습니다.
+
+Form-factor freedom: orchestrate when compute is short, remote in when the screen is small. The host in your pocket is more often present than the one on your desk.
+
+**Q: 양산 'AI 스마트폰'과의 차이는? / How is this different from commercial "AI phones"?**
+
+양산기의 AI는 벤더가 파견한 기능 모듈입니다: 능력의 경계는 OTA로 정해지고, 메모리는 벤더 클라우드에 있고, 서비스 중단이면 기억상실이 됩니다. 이 구성에서 AI는 기계의 상주 운영자입니다: 권한은 시스템 수준, 메모리는 로컬에서 꺼낼 수 있고, 생사는 단일 벤더에 매이지 않습니다.
+
+Commercial AI phones ship a vendor-stationed feature: capability bounded by OTA, memory in vendor cloud, amnesia on shutdown. In this form factor the AI is the resident operator: system-level authority, local exportable memory, survival independent of any vendor.
+
+**Q: 재현할 수 있는가? / Can this be replicated?**
+
+됩니다. 위의 '조립 절차'가 완전한 경로입니다: 호스트 모듈 계층 → chroot → 공존 조정 → 가상 디스플레이 → 웹 콘솔 → 모델 연결. 모두 공개 기술이고, 어려운 점은 통합과 유지보수의 규율입니다.
+
+Yes. The build walkthrough above is the full path: host module layer → chroot → coexistence tuning → virtual display → web console → model onboarding. Every step is public knowledge; the hard part is integration and maintenance discipline.
+
+---
+
+## 실측 증거 / Live evidence
 
 문서만으로는 설득력이 없으니, 이 기기의 그 순간 실측값을 올립니다. 그림이 아니라 재현 가능한 명령 출력입니다.
 
-**수집 시각**: `2026-12-08T00:32:27+08:00` (Asia/Shanghai)
+This is documentation, so here are live readings taken from the machine itself — not diagrams, but reproducible command output.
 
-| 항목 | 값 | 명령 |
+**수집 시각 / Captured**: `2026-12-08T00:32:27+08:00` (Asia/Shanghai)
+
+| 항목 / Item | 값 / Reading | 명령 / Command |
 |---|---|---|
-| 커널 | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
-| 콘솔 대기 | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
-| 에이전트 가동 | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
-| 호스트 메모리 | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
-| 배터리 | `current_now=406  voltage_now=4250000 µV  capacity=86%  health=Good` | `cat /sys/class/power_supply/battery/*` |
-| 저장소 | `218G total  102G avail  54% used` | `df -h /` |
+| 커널 / Kernel | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
+| 콘솔 대기 / Console listener | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
+| 에이전트 가동 / Agent uptime | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
+| 호스트 메모리 / Host memory | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
+| 배터리 / Battery | `current_now=406  voltage_now=4250000 µV  capacity=86%  health=Good` | `cat /sys/class/power_supply/battery/*` |
+| 저장소 / Storage | `218G total  102G avail  54% used` | `df -h /` |
 
-**읽는 법**
+**읽는 법 / How to read this:**
 
-- 콘솔은 **루프백에서만** 대기합니다. 설정 예시가 아니라 그 순간의 `ss` 출력입니다. LAN의 다른 기기에서는 3080에 닿지 않습니다
-- 에이전트 RSS는 약 710 MB, `ELAPSED 02:55:38`은 연속 가동 시간입니다. 도중에 재시작하지 않았으니 상시 유지 경로가 살아 있다는 뜻입니다
-- `current_now=406`은 원시값이며 단위(µA인지 mA인지)는 커널 구현에 따라 다릅니다. 이 문서는 와트로 환산하지 않습니다. 만들어 낸 숫자는 숫자가 없는 것보다 나쁩니다. 자기 기기에서 같은 명령을 돌려 대조하세요
-- `capacity=86% / health=Good`은 배터리 자체의 건강도이며 소프트웨어 상태와는 무관합니다
+- 콘솔은 **루프백에서만** 대기합니다. 설정 예시가 아니라 그 순간의 `ss` 출력입니다. LAN의 다른 기기에서는 3080에 닿지 않습니다 / The console listens on **loopback only**. That is live `ss` output, not a config example — no other device on the LAN can reach 3080.
+- 에이전트 RSS는 약 710 MB, `ELAPSED 02:55:38`은 연속 가동 시간입니다. 도중에 재시작하지 않았으니 상시 유지 경로가 살아 있다는 뜻입니다 / Agent RSS is roughly 710 MB with **02:55:38 of continuous elapsed time** — no mid-run restart, so the keep-alive chain works.
+- `current_now=406`은 원시값이며 단위(µA인지 mA인지)는 커널 구현에 따라 다릅니다. 이 문서는 와트로 환산하지 않습니다. 만들어 낸 숫자는 숫자가 없는 것보다 나쁩니다. 자기 기기에서 같은 명령을 돌려 대조하세요 / `current_now=406` is a raw interface value; its unit varies by kernel implementation. This document does **not** convert it to watts, because a fabricated wattage is worse than no number.
+- `capacity=86% / health=Good`은 배터리 자체의 건강도이며 소프트웨어 상태와는 무관합니다 / describes battery health only; it says nothing about software state.
 
-**재현 방법** — 위 각 줄은 자기 기기에서 실행할 수 있습니다. 숫자는 일치하지 않지만(모델, 부하, 배터리 노화도가 다름) **모양**은 일치해야 합니다. 3080이 루프백만, 에이전트 프로세스 상주, 배터리 값 연속, 저장소 여유. 모양이 안 맞으면 어딘가 연결되지 않은 것입니다.
+**재현 방법 / Reproducing this.** 위 각 줄은 자기 기기에서 실행할 수 있습니다. 숫자는 일치하지 않지만(모델, 부하, 배터리 노화도가 다름) **모양**은 일치해야 합니다. 3080이 루프백만, 에이전트 프로세스 상주, 배터리 값 연속, 저장소 여유. 모양이 안 맞으면 어딘가 연결되지 않은 것입니다.
 
-**'이게 진짜인가'에 대하여** — 스크린샷으로 무엇을 증명할 생각은 없습니다. 이미지는 편집되고 글은 지어낼 수 있습니다. 검증 방법은 하나뿐, **자기 기기에서 돌려 보는 것**입니다. 위 표의 역할은 대조용 베이스라인을 주는 것뿐입니다. 만약 OnePlus Ace 6T에서 이 구성이 정말 돌고 있다면, 그 값은 이렇게 나온다 — 그 기준입니다.
+Every row above runs on your own device. Your numbers will differ — model, load, battery age — but the **shape** should match. If the shape is wrong, something in the chain is not wired.
+
+**'이게 진짜인가'에 대하여 / On whether this is real.** 스크린샷으로 무엇을 증명할 생각은 없습니다. 이미지는 편집되고 글은 지어낼 수 있습니다. 검증 방법은 하나뿐, **자기 기기에서 돌려 보는 것**입니다. 위 표의 역할은 대조용 베이스라인을 주는 것뿐입니다. 만약 OnePlus Ace 6T에서 이 구성이 정말 돌고 있다면, 그 값은 이렇게 나온다 — 그 기준입니다.
+
+I am not going to prove anything with screenshots — screenshots can be edited, text can be invented. There is exactly one way to verify this stack: **build it on your own device.** The table above exists only as a reference baseline.
 
 ---
 
-## 연락
+## 연락 / Contact
 
-**Issues를 먼저 써 주세요.** 질문·오류·개선 제안은 [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues)로. 공개되어 검색되므로 같은 문제를 겪는 다음 사람이 답을 찾고, 두 번 답할 필요도 없습니다.
+**먼저 Issues를 써 주세요.** 질문·오류·개선 제안은 [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues)로. 공개되어 검색되므로 같은 문제를 겪는 다음 사람이 답을 찾고, 두 번 답할 필요도 없습니다.
 
-직접 연락:
+**Use Issues first.** Questions, errors and suggestions belong in [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues) — publicly searchable, so the next person with the same problem finds the answer and nobody answers twice.
 
-| 채널 | 값 |
+직접 연락 / Direct contact:
+
+| 채널 / Channel | 값 / Value |
 |---|---|
-| QQ 그룹 | `1080174640` |
+| QQ 그룹 / QQ group | `1080174640` |
 
 들어올 때 용건을 바로 적어 주세요. "계세요?"만으로는 답하지 않습니다. 그룹은 이 구성 자체의 주제로 한정하며 광고와 홍보는 삭제합니다.
 
-**범위** — 이 구성의 기술적 주제만(모듈 선택, chroot 마운트, 워치독 설계, DSH 설정, 타 브랜드 응용).
+State your question when you join — "you there?" gets ignored. The group is for this form factor only; ads and recruiting get removed.
 
-**제공하지 않는 것** — 대행 구축, 수주 제작, 완성품 판매, 계정이나 구독 제공. 설치할 것, 살 것, 쓸 계정은 공식 창구에서 각자 처리하세요.
+**범위 / Scope** — 이 구성의 기술적 주제만(모듈 선택, chroot 마운트, 워치독 설계, DSH 설정, 타 브랜드 응용).
 
-**마지막 한마디** — 주 사용 기기에서 시도하지 마세요. 0절에서 한 말이지만 다시 합니다. 이건 실제로 겪지 않기를 바라는 유일한 조언입니다.
+Technical discussion of this form factor only: module choices, chroot mounts, watchdog design, DSH configuration, cross-brand adaptation.
+
+**제공하지 않는 것 / Not offered** — 대행 구축, 수주 제작, 완성품 판매, 계정이나 구독 제공. 설치할 것, 살 것, 쓸 계정은 공식 창구에서 각자 처리하세요.
+
+No commissioned builds, no custom work, no finished devices for sale, no accounts or subscriptions. Whatever you install, buy or subscribe to, get it through official channels.
+
+**마지막 한마디 / One warning** — 구축 단계에서는 주 사용 기기를 쓰지 마세요. 조립하고 검증한 뒤에 교체하세요. 이 구성의 종점은 일상 주력 기기이지만, **'쓸 수 있다'는 조정해서 만드는 것이지 설치하면 나오는 것이 아닙니다**. 중간 어디서든 어긋나면 대가는 손에 있는 유일한 기기 안의 전부입니다. 먼저 예비 기기에서 수용 체크리스트를 통과시키고, 그다음 교체를 이야기하세요.
+
+Do not try this on your daily phone. Section 0 says it, and it bears repeating: this is the one piece of advice I hope you never have to verify the hard way.
 
 ---
 
-## 라이선스
+## 라이선스 / License
 
-CC BY-NC-SA 4.0 (문서)
+CC BY-NC-SA 4.0 (문서 / documentation)
+
+전문은 [LICENSE](LICENSE)를 참고하세요.
+
+Full text in [LICENSE](LICENSE).

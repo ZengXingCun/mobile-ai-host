@@ -195,11 +195,358 @@ The full zero-to-one path (every step is public knowledge; the hard part is inte
    ![Plugin market](docs/screenshots/07-plugin-market.jpg)
    ![On-demand toolbox](docs/screenshots/09-lazy-toolbox.jpg)
 
+## 完整部署流程 / Full deployment walkthrough
+
+这一节是零到一的可执行步骤，从刷入第一个模块到最后一条验收命令。每一步都给验证命令——**上一步没通过就不要往下走**。卡在中间半成品状态，比从头重来更费时间。
+
+> **先说清楚这份文档的边界。** 下面写的是**大致流程**，不是逐字符可复制的安装脚本。模块名、包名、端口、路径、自启方式都是本文这台设备的取值——换机型、换系统版本、换个人偏好，都要自己改。**这份流程足够让你复刻出同一种形态，但不会替你做每一个决定。** 哪些地方需要自己定，每节都标了「可替换」。
+>
+> **Read this first.** What follows is a **rough flow**, not a character-for-character install script. Module names, package names, ports, paths and the autostart mechanism are this device's choices — a different phone, a different OS build, or a different preference all change them. **The flow is enough to reproduce the same form factor; it will not make every decision for you.** Each section marks what is yours to decide.
+
+This section is the zero-to-one executable path: from flashing the first module to the final acceptance command. Every step has a verification command — **do not move on until the previous one passes.** Being stuck half-built costs more time than starting over.
+
+### 安装顺序 / The order matters
+
+```
+第 0 步  备用机 + 救砖链路演练
+第 1 步  宿主模块：chroot 容器
+第 2 步  chroot 内：Node.js 22
+第 3 步  chroot 内：DSH 本体
+第 4 步  DSH 插件：本地免鉴权 → 记忆
+第 5 步  宿主模块：AI Mobile Use（磁贴 + 胶囊 + 虚拟屏）
+第 6 步  自启：把上面的东西串成开机自动
+第 7 步  共存调优（见 §4）
+第 8 步  验收清单
+```
+
+**为什么是这个顺序**：第 1–4 步只动 chroot 内部，出错不影响宿主，随时可整个删掉重来。第 5 步开始动宿主侧的服务与入口，出错影响整机。**把风险分层，先做能轻松撤销的部分。**
+
+**Why this order**: steps 1–4 touch only the inside of the chroot — mistakes there leave the host untouched and can be wiped wholesale. From step 5 you start touching host-side services and entry points, where mistakes affect the whole device. **Layer the risk: do the easily-reversible part first.**
+
+---
+
+### 第 1 步 · chroot 容器模块 / Step 1 · the chroot container module
+
+**用什么**：ARM64 Android 上的 Magisk/KernelSU 模块形式的 Ubuntu chroot 部署器。本文这台设备用的是 [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android)（`Ubuntu For Android`，模块 id `auto_ubuntu`，随包附带 Ubuntu 26.04 的 ARM64 rootfs）。
+
+> 注意：该仓库**未声明开源许可证**（GitHub 显示 no license）。无许可证默认保留全部权利，严格来说只便于自用，二次分发前请先联系作者。
+>
+> Note: this repository **declares no license** (GitHub shows none). No license means all rights reserved by default — fine for personal use, but contact the author before redistributing anything.
+
+**What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android) (module id `auto_ubuntu`, ships an Ubuntu 26.04 ARM64 rootfs).
+
+**安装**：
+
+1. 到仓库 Releases 下载模块 zip（或自行 `git clone` 后 `zip` 打包目录）。
+2. 在模块管理器里「从本地安装」，选中 zip。
+3. **不要重启。** 安装脚本只做一件事：解压 rootfs 到模块里写死的路径。
+4. 打开终端，`su` 提权，输入启动命令（该模块为 `Ubuntu`），首次显示 `Login:` —— 用 `root` 登录。
+
+```sh
+su
+Ubuntu
+# Login: root
+```
+
+**验证**：
+
+```sh
+mount | grep -c "chroot\|Ubuntu"
+cat /proc/mounts | grep -E "(dev|proc|sys).*(Ubuntu|chroot)"
+```
+
+看到 `/dev`、`/proc`、`/sys` 被 bind 进 chroot 目录，就算起来了。没看到就是没起。
+
+**Verify**: `mount` output should show `/dev`, `/proc` and `/sys` bind-mounted into the chroot directory. If they are missing, it did not start.
+
+**这一步最容易踩的坑 / The trap on this step**
+
+该模块的启动脚本会把 rootfs 路径**写死在脚本内部**（`/data/Ubuntu`），模块目录里的 `PATH` 文件只是安装时用的。也就是说：
+
+- 想换存放位置，改 `PATH` 文件没用，得直接改启动脚本里的变量，或者按 §4.1 做软链/迁移
+- 改之前先 `grep -rn` 把**所有**硬编码该路径的文件列出来
+
+The launcher script hardcodes the rootfs path internally (`/data/Ubuntu`); the `PATH` file in the module directory is only used at install time. Changing location means editing the launcher, not that file — and `grep -rn` the whole module first.
+
+```sh
+# 先看清楚有谁写死了路径
+grep -rn "/data/Ubuntu" /data/adb/modules/*/system/bin/ /data/adb/service.d/ 2>/dev/null
+```
+
+**先跑起来，再谈迁移。** 第一次部署不要同时改路径——「跑不起来」和「路径改了」两个变量同时存在，排查会疯。
+
+**Get it running before you relocate it.** Never change the path during the first deployment — having "won't start" and "path changed" as simultaneous variables makes debugging miserable.
+
+---
+
+### 第 2 步 · chroot 内装 Node.js / Step 2 · Node.js inside the chroot
+
+DSH 要求 Node.js 22。chroot 里的系统 Node 往往太老，别用 `apt install nodejs` 赌版本。
+
+DSH requires Node.js 22. The distro package inside a chroot is usually far older — do not gamble on `apt install nodejs`.
+
+```sh
+# 进 chroot 后
+uname -m                       # 必须是 aarch64
+apt update && apt install -y curl xz-utils
+curl -fsSL https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz -o /tmp/node.tar.xz
+mkdir -p /opt && tar -xJf /tmp/node.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+```
+
+**验证**：
+
+```sh
+node -v     # 必须打印 v22.x
+npm -v
+```
+
+**为老版本 glibc 调整 / If the chroot's glibc is old**
+
+Node 22 的官方二进制要求较新的 glibc。若 `node -v` 报 `GLIBC_2.xx not found`：
+
+```sh
+ldd --version | head -1        # 看当前 glibc 版本
+```
+
+低于二进制要求时，二选一：换用官方提供的 `glibc` 兼容构建，或升级 chroot 内的发行版到较新版本（本文用的是 Ubuntu 26.04，其 glibc 足够新）。**不要用三方预编译包乱试**——版本对不上时乱装比不装更难排查。
+
+If `node -v` fails with `GLIBC_2.xx not found`, check `ldd --version`. Either use a glibc-compatible Node build or upgrade the distro inside the chroot (this setup uses Ubuntu 26.04, whose glibc is recent enough). Do not paper over it with random third-party builds.
+
+---
+
+### 第 3 步 · 部署 DSH / Step 3 · deploy DSH
+
+```sh
+npm i -g @deepseek-ai/dsh
+dsh --profile web --port 3080 --no-open
+```
+
+三个参数都不能省：
+
+- `--profile web` — 加载 Web 界面那一套插件组合
+- `--port 3080` — 固定端口，后面的磁贴/胶囊/看门狗都按 3080 找它
+- `--no-open` — 手机 chroot 里没有默认浏览器可拉。**不加这个，启动会卡在尝试打开浏览器那一步，进程活着但永远不监听**
+
+All three flags are required. Without `--no-open` the startup blocks trying to launch a browser that does not exist inside the chroot; the process stays alive and never binds.
+
+**先手动跑，不要急着做自启。** 手动跑能看到所有输出，出问题一眼就知道在哪一步。等第 6 步再交给服务托管。
+
+**Run it by hand first.** Manual runs print everything; you see exactly which step fails. Hand it to a service only at step 6.
+
+**验证**（另开一个 chroot 终端）：
+
+```sh
+ss -ltnp | grep 3080
+# 期望：LISTEN 127.0.0.1:3080  users:(("node",...))
+```
+
+能连上再继续：
+
+```sh
+curl -sI http://127.0.0.1:3080 | head -1
+```
+
+**默认只监听 `127.0.0.1`，这是对的，保持这样。** 不要为了「手机外面也能访问」去改 `--host 0.0.0.0`——那等于把整台设备的 AI 控制权放到局域网里，任何同网段设备都能驱动你的 agent。
+
+**Leave it on `127.0.0.1`.** Do not add `--host 0.0.0.0` to "reach it from elsewhere" — that puts control of your device's agent on the LAN, where any host on the subnet can drive it.
+
+---
+
+### 第 4 步 · 两个插件 / Step 4 · two plugins
+
+Web 控制台里打开插件市场，按顺序装：
+
+In the web console, open the plugin market and install in this order:
+
+**① 本地免鉴权 / local no-auth**
+
+```sh
+dsh plugin add github:zhj9709/dsh-local-no-auth
+```
+
+作用：绑定在 `127.0.0.1` 时免去每次进控制台都要走一遍登录。
+
+Effect: while bound to `127.0.0.1`, skip the login round-trip on every console visit.
+
+**它有且只有一个安全前提：只在回环地址上监听时使用。** 一旦哪天改成公网或局域网监听，第一个动作就是把它卸掉——否则任何人访问 3080 都不需要凭据。
+
+**Its one and only precondition: loopback only.** The day you bind anything other than `127.0.0.1`, remove it first — otherwise 3080 needs no credentials from anyone.
+
+**② 记忆托管 / memory**
+
+```sh
+dsh plugin add dsh-mnemon
+```
+
+作用：三层记忆——每轮注入的运行时层（约 10 KB 上限）、按需检索的文档层、语义召回的长期层。
+
+Effect: three-tier memory — a runtime tier injected every turn (around a 10 KB cap), a document tier retrieved on demand, a long-term tier with semantic recall.
+
+**装完重启 DSH**，两层插件都要重新加载才生效。
+
+**Restart DSH after installing** — both need a fresh load.
+
+**验证两件事**：
+
+```sh
+dsh plugin list | grep -E "no-auth|mnemon"
+```
+
+第二件事无法用命令验证，得看现象：**新开一个会话，问它上周做过的某个决定**。答得出来 = 记忆层在工作；答不出来 = 没加载或没有历史。
+
+The second one cannot be checked by command — check behavior: open a new session and ask it about a decision made last week. Correct answer means the memory tier works.
+
+**为什么第二个比第一个重要得多。** 免鉴权只省你十秒；记忆层决定的是「这个 agent 有没有连续性」。没有记忆的 agent 每次都从零开始，永远是个更聪明的聊天框。这也是为什么它排在「选什么模型」之前。
+
+**The second matters far more than the first.** No-auth saves ten seconds; memory decides whether the agent has continuity at all. Without it you get a smarter chat box that starts from zero every time. That is why it comes before "which model".
+
+---
+
+### 第 5 步 · AI Mobile Use 模块 / Step 5 · the AI Mobile Use module
+
+**用什么**：`agent_mobile_use_0.8.6_fluidcloud`（包名 `com.agent.mobileuse`）。上游是 [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android)。
+
+**What**: module `agent_mobile_use_0.8.6_fluidcloud` (package `com.agent.mobileuse`), upstream [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android).
+
+它做三件事，缺一件形态就不完整：
+
+It does three things; miss one and the form factor is incomplete:
+
+| 能力 / Capability | 组件 / Component | 表现 / What you see |
+|---|---|---|
+| 磁贴入口 / tile entry | 快捷设置磁贴 | 下拉控制中心点一下进控制台 |
+| 状态胶囊 / status capsule | `GlowService` + 胶囊渲染 | 状态栏常驻，点开展成可翻页卡片 |
+| 虚拟屏 / virtual display | `vd_server` | agent 在副屏操作，主屏不被占用 |
+
+**安装**：
+
+1. 模块管理器「从本地安装」选中模块 zip。
+2. **装完不要立刻重启。** 先用 adb 或终端手动起一次服务，确认能跑：
+
+```sh
+su -c 'am start-service com.agent.mobileuse/.GlowService' 2>&1 | head -3
+```
+
+3. 看到服务处于 running 状态后，再去设置里把磁贴加上。
+
+**这里的坑：装完直接重启，模块首次初始化可能还没完成。** 顺序是「装 → 手动起一次 → 验证 → 再重启」，不是「装 → 重启 → 祈祷」。
+
+**The trap: rebooting immediately after install can hit an unfinished first-run init.** Order is install → start once by hand → verify → then reboot.
+
+**验证**：
+
+```sh
+dumpsys activity services com.agent.mobileuse | grep -c "ServiceRecord"
+```
+
+大于 0 说明服务注册成功。
+
+---
+
+### 第 6 步 · 串成开机自启 / Step 6 · wire it into boot
+
+到这里三块都能手动跑起来了，但**重启一次全没了**。这一步把它们串起来。
+
+All three pieces run by hand now — but **one reboot clears all of it**. This step chains them.
+
+**写在宿主侧，不要写在 chroot 里。** 原因：chroot 里的守护进程会随 mount namespace 一起死，还会把 `/dev` 带走（详见 §5）。
+
+**It goes on the host side, never inside the chroot.** A daemon inside the chroot dies with the mount namespace and takes `/dev` with it (see §5).
+
+```sh
+# /data/adb/service.d/start-ai-host.sh
+#!/system/bin/sh
+
+ROOTFS="/data/Ubuntu"          # 与第 1 步实际路径一致
+DSH_PORT=3080
+
+log() { echo "[$(date '+%F %T')] $*" >> /data/local/tmp/ai-host.log; }
+
+# chroot 还没挂好就等——不要 sleep 赌时间
+i=0
+while [ $i -lt 60 ]; do
+  [ -d "$ROOTFS/usr/bin" ] && grep -q "$ROOTFS/proc" /proc/mounts && break
+  i=$((i+1)); sleep 2
+done
+
+# 幂等：已经有 dsh 在跑就不要再来一份
+if ! ps -A 2>/dev/null | grep -q "[d]sh --profile"; then
+  nsenter -t 1 -m -- chroot "$ROOTFS" /usr/bin/env \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    /bin/sh -c "cd /root && setsid dsh --profile web --port $DSH_PORT --no-open >> /data/local/tmp/dsh.log 2>&1 < /dev/null &"
+  log "dsh started"
+else
+  log "dsh already running"
+fi
+```
+
+```sh
+chmod 755 /data/adb/service.d/start-ai-host.sh
+```
+
+**三条硬要求**（§5 展开过，这里复述，因为这段脚本随时会被人改坏）：
+
+1. **幂等** — 先判活再启动，否则出现两份 dsh 抢 3080
+2. **自己等** — 开机瞬间 chroot 还没挂好，`sleep 5` 是赌博
+3. **自己写日志并轮转** — 无人值守一个月，日志能写满分区
+
+**验证（这一步必须重启一次）**：
+
+```sh
+reboot
+# 等一分钟，重新连上后：
+ss -ltnp | grep 3080
+cat /data/local/tmp/ai-host.log
+```
+
+日志里有 `dsh started` 且端口在监听，自启就通了。
+
+**关键细节：`service.d` 只执行顶层的 `*.sh`，子目录里的脚本永远不会运行。** 放在 `service.d/.gw99/watchdog.sh` 这种子目录里，看起来整齐，实际上一次都没跑过——本机踩过这个坑。
+
+**Critical: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run.** A tidy subdirectory is a tidy way to never start.
+
+---
+
+### 第 7–8 步 / Steps 7–8
+
+共存调优见 §4，验收清单见 §6。两者都做完，这台设备才算能当日常机用。
+
+Coexistence tuning is §4, the acceptance checklist is §6. Both done, and the device is ready to be a daily phone.
+
+---
+
+### 一键检查脚本 / One-shot check
+
+全部装完，跑这个看整体是否成形：
+
+Once everything is installed, run this to see whether the whole thing hangs together:
+
+```sh
+echo "=== chroot ==="        ; grep -c "$ROOTFS" /proc/mounts
+echo "=== node ==="          ; nsenter -t 1 -m -- chroot "$ROOTFS" /usr/local/bin/node -v 2>/dev/null
+echo "=== dsh 监听 ==="       ; ss -ltnp 2>/dev/null | grep 3080
+echo "=== dsh 进程 ==="       ; ps -A 2>/dev/null | grep -c "[d]sh --profile"
+echo "=== mobileuse 服务 ===" ; dumpsys activity services com.agent.mobileuse 2>/dev/null | grep -c ServiceRecord
+echo "=== 自启脚本 ==="       ; ls -l /data/adb/service.d/*.sh 2>/dev/null
+```
+
+六行全有输出且数字合理，说明整条链路接上了。任何一行空着，回到对应步骤。
+
+Six lines, all with sensible output, means the chain is wired. Any empty line sends you back to that step.
+
+---
+
 ## 组装流程细化 / Build notes
 
 上面八步是骨架，这一节是每一步真正会卡住人的地方。**动手之前先读第 0 节。**
 
 The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
+
+> **上面那份是手册，这一节是理由。** 流程里哪一步会翻车、以及为什么那些取舍是这样。
+>
+> **The walkthrough above is the manual; this section is the reasoning.** Where the flow breaks, and why the trade-offs are what they are.
 
 ### 0. 先在备用机上搭，稳定后它就是日用机 / Build on a spare — then it becomes the daily phone
 
@@ -556,6 +903,41 @@ I am not going to prove anything with screenshots — screenshots can be edited,
 
 ---
 
+## 关于链接与分享 / On links and sharing
+
+这一节回答「为什么链接给得这么克制」。
+
+This section explains why links are handed out sparingly.
+
+**给的是仓库主页，不是安装包直链。** 每个模块都指向 GitHub 仓库，读者自己从 Releases 下载。原因有两个：一是直链会随版本失效，二是让人自己走一遍 Releases 页，能顺便看到版本号和更新记录——装模块前看一眼发布日期，比装完再排错划算。
+
+**Repository home pages, not direct package links.** Every module points at its GitHub repo and the reader downloads from Releases themselves. Two reasons: direct links rot with every version, and walking through the Releases page shows the version and update history — checking the publish date before installing beats debugging after.
+
+**只链作者本人的仓库。** 所有链接都指向原作者或上游项目的主页，不转存、不镜像、不做「整合包」，也不提供任何形式的再分发。
+
+**Only the author's own repositories.** Every link points at the original author's or upstream project's home page. No re-hosting, no mirrors, no "all-in-one packs", no redistribution in any form.
+
+**本文不含可执行工具。** 仓库里只有文档和截图——命令都在正文里，读者复制到自己的机器上执行。这样每个读者拿到的都是上游作者发布的最新版本，而不是我某天打包的一份快照。
+
+**This repository ships no executable tools.** Only documentation and screenshots — the commands are in the prose, and readers run them on their own devices. Every reader therefore gets the author's current release rather than a snapshot I happened to pack on some day.
+
+**安装前请自行确认：**
+
+- 仓库的许可证是否允许你以这种方式使用
+- 最近一次提交的时间（超过一年没动的项目，先在备用机上验证）
+- 模块的安装脚本做了什么（`cat` 一遍 `customize.sh` / `service.sh`，两分钟的事）
+
+**Before installing, check for yourself:**
+
+- whether the repository's license permits the use you have in mind
+- the date of the last commit (untouched for a year? verify on the spare first)
+- what the install script actually does (`cat customize.sh` / `service.sh` — takes two minutes)
+
+**最后一句：这套流程里没有一步是必须照抄的。** 模块可以换、端口可以换、自启方式可以换。真正需要保住的只有三件事：chroot 跑得动、3080 在回环上监听、关掉再开还认得你今天做过什么。其余的细节，换成更适合你设备的做法，反而更稳。
+
+**Last thing: none of this is mandatory to copy.** Swap the module, swap the port, swap the autostart mechanism. Only three things must survive: the chroot runs, 3080 listens on loopback, and reopening a session still remembers what you did today. Everything else is better adapted to your own device than copied verbatim.
+
+---
 ## 交流 / Contact
 
 **优先用 Issues。** 提问、报错、改进建议都提到 [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues)——公开可检索，别人遇到同样问题时能搜到答案，你也不用重复回答。

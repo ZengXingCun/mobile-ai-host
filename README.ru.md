@@ -186,9 +186,330 @@ Zero to one. Every step is public knowledge; the hard part is integration discip
 
 ---
 
+## Полная процедура развёртывания / Full deployment walkthrough
+
+Это путь от нуля до единицы в исполнимом виде: от прошивки первого модуля до последней команды приёмки. У каждого шага есть команда проверки — **не переходите к следующему, пока не проходит предыдущий.**
+
+> **Сразу о границах документа.** Ниже — **примерный ход**, а не посимвольно воспроизводимый скрипт установки. Имена модулей, пакетов, порты, пути и способ автозапуска — это выбор данного устройства: другая модель, другая сборка ОС или другие предпочтения всё меняют. **Этого хода достаточно, чтобы воспроизвести ту же форму; но он не примет за вас каждое решение.** В каждом разделе помечено, что заменяемо.
+>
+> **Read this first.** What follows is a **rough flow**, not a character-for-character install script.
+
+This is the zero-to-one executable path: from flashing the first module to the final acceptance command. Every step has a verification command — **do not move on until the previous one passes.**
+
+### Порядок важен / The order matters
+
+```
+Шаг 0  запасной аппарат + отрепетированный путь восстановления
+Шаг 1  модуль хоста: контейнер chroot
+Шаг 2  внутри chroot: Node.js 22
+Шаг 3  внутри chroot: сам DSH
+Шаг 4  плагины DSH: локальная авторизация → память
+Шаг 5  модуль хоста: AI Mobile Use (плитка + капсула + виртуальный дисплей)
+Шаг 6  автозапуск: связать всё это с загрузкой
+Шаг 7  настройка сосуществования (см. §4)
+Шаг 8  чек-лист приёмки
+```
+
+**Почему такой порядок**: шаги 1–4 касаются только внутренностей chroot — ошибка там оставляет хост нетронутым, и всё можно снести целиком. С шага 5 вы начинаете трогать службы и точки входа хоста, где ошибки задевают устройство целиком. **Разложите риск по слоям: сначала то, что легко откатить.**
+
+**Why this order**: steps 1–4 touch only the inside of the chroot — mistakes leave the host untouched. From step 5 you touch host-side services and entry points. **Layer the risk.**
+
+---
+
+### Шаг 1 · модуль-контейнер chroot / Step 1 · the chroot container module
+
+**Что**: Magisk/KernelSU-модуль, который распаковывает и поднимает полноценный Ubuntu chroot на ARM64 Android. На этом устройстве используется [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android) (id модуля `auto_ubuntu`, в комплекте rootfs Ubuntu 26.04 ARM64).
+
+**What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android).
+
+> Внимание: репозиторий **не объявляет лицензию** (на GitHub — no license). Отсутствие лицензии по умолчанию означает все права сохранены, то есть строго говоря — только личное использование. Перед распространением свяжитесь с автором.
+>
+> Note: this repository **declares no license**. Contact the author before redistributing.
+
+**Установка**:
+
+1. Скачайте zip модуля со страницы Releases (или `git clone` и запакуйте каталог).
+2. В менеджере модулей выберите «установить из файла» и укажите zip.
+3. **Не перезагружайтесь.** Скрипт установки делает ровно одно: распаковывает rootfs по жёстко заданному в модуле пути.
+4. Откройте терминал, получите `su` и запустите лаунчер (здесь — `Ubuntu`). Первый запрос — `Login:`, входите как `root`.
+
+```sh
+su
+Ubuntu
+# Login: root
+```
+
+**Проверка**:
+
+```sh
+mount | grep -c "chroot\|Ubuntu"
+cat /proc/mounts | grep -E "(dev|proc|sys).*(Ubuntu|chroot)"
+```
+
+Если `/dev`, `/proc` и `/sys` примонтированы bind'ом в каталог chroot — поднялось. Нет — не поднялось.
+
+**Ловушка на этом шаге**
+
+Лаунчер **жёстко задаёт** путь rootfs (`/data/Ubuntu`); файл `PATH` в каталоге модуля читается только при установке. То есть:
+
+- чтобы сменить расположение, правьте переменную в лаунчере, а не файл `PATH` (или действуйте по §4.1 — перенос/симлинк)
+- перед правкой прогоните `grep -rn` и перечислите **все** места с жёстко заданным путём
+
+```sh
+# посмотрите, кто жёстко задаёт путь, прежде чем трогать
+grep -rn "/data/Ubuntu" /data/adb/modules/*/system/bin/ /data/adb/service.d/ 2>/dev/null
+```
+
+**Сначала запустите, потом переносите.** Никогда не меняйте путь при первом развёртывании — когда одновременно есть «не стартует» и «путь изменён», отладка превращается в мучение.
+
+**Get it running before you relocate it.** Never change the path during the first deployment.
+
+---
+
+### Шаг 2 · Node.js внутри chroot / Step 2 · Node.js inside the chroot
+
+DSH требует Node.js 22. Пакет Node из дистрибутива внутри chroot обычно сильно старше — не играйте в лотерею с `apt install nodejs`.
+
+DSH requires Node.js 22. The distro package inside a chroot is usually far older — do not gamble on `apt install nodejs`.
+
+```sh
+# внутри chroot
+uname -m                       # должно быть aarch64
+apt update && apt install -y curl xz-utils
+curl -fsSL https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz -o /tmp/node.tar.xz
+mkdir -p /opt && tar -xJf /tmp/node.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+```
+
+**Проверка**:
+
+```sh
+node -v     # должно напечатать v22.x
+npm -v
+```
+
+**Если glibc в chroot старый**
+
+Официальные бинарники Node 22 требуют сравнительно свежий glibc. Если `node -v` падает с `GLIBC_2.xx not found`:
+
+```sh
+ldd --version | head -1        # посмотрите текущий glibc
+```
+
+Если версия ниже требуемой — два пути: взять сборку Node, совместимую с glibc, или обновить дистрибутив внутри chroot (здесь Ubuntu 26.04, её glibc достаточно свежая). **Не замазывайте случайными сторонними сборками** — при несовпадении версий отладка тяжелее, чем при чистой установке.
+
+If `node -v` fails with `GLIBC_2.xx not found`, use a glibc-compatible build or upgrade the distro inside the chroot.
+
+---
+
+### Шаг 3 · развёртывание DSH / Step 3 · deploy DSH
+
+```sh
+npm i -g @deepseek-ai/dsh
+dsh --profile web --port 3080 --no-open
+```
+
+Все три флага обязательны:
+
+- `--profile web` — подгружает набор плагинов веб-интерфейса
+- `--port 3080` — фиксированный порт; плитка, капсула и сторожевой процесс ищут именно 3080
+- `--no-open` — **без него запуск встаёт на попытке открыть браузер, которого внутри chroot нет. Процесс живёт, но никогда не занимает порт**
+
+All three flags are required. Without `--no-open` the startup blocks trying to launch a browser that does not exist inside the chroot.
+
+**Сначала запустите вручную.** При ручном запуске видно весь вывод и сразу ясно, на каком шаге отказ. Отдавать службе — только на шаге 6.
+
+**Run it by hand first.** Manual runs print everything.
+
+**Проверка** (второй терминал chroot):
+
+```sh
+ss -ltnp | grep 3080
+# ожидается: LISTEN 127.0.0.1:3080  users:(("node",...))
+curl -sI http://127.0.0.1:3080 | head -1
+```
+
+**Оставьте на `127.0.0.1` — это правильно.** Не добавляйте `--host 0.0.0.0` ради «доступа снаружи»: это выносит управление агентом устройства в LAN, и любой в той же подсети сможет им управлять.
+
+**Leave it on `127.0.0.1`.** Do not add `--host 0.0.0.0`.
+
+---
+
+### Шаг 4 · два плагина / Step 4 · two plugins
+
+В веб-консоли откройте магазин плагинов и ставьте по порядку:
+
+**① локальная авторизация / local no-auth**
+
+```sh
+dsh plugin add github:zhj9709/dsh-local-no-auth
+```
+
+Эффект: пока привязка к `127.0.0.1`, вход в консоль идёт без повторной аутентификации.
+
+**Единственное и обязательное условие: только loopback.** В день, когда привяжете что-то кроме `127.0.0.1`, первым делом снимите его — иначе порт 3080 не требует учётных данных ни от кого.
+
+**Its one and only precondition: loopback only.**
+
+**② память / memory**
+
+```sh
+dsh plugin add dsh-mnemon
+```
+
+Эффект: трёхуровневая память — уровень рантайма, внедряемый каждый ход (около 10 КБ), уровень документов по требованию и долговременный уровень с семантическим отзывом.
+
+**Перезапустите DSH после установки** — обоим нужна свежая загрузка.
+
+**Две проверки**:
+
+```sh
+dsh plugin list | grep -E "no-auth|mnemon"
+```
+
+Второе командой не проверить. **Откройте новую сессию и спросите о решении, принятом на прошлой неделе.** Ответила — уровень памяти работает.
+
+**Второй плагин несравнимо важнее первого.** Пропуск авторизации экономит десять секунд; память решает, есть ли у агента непрерывность. Без неё это умный чат, каждый раз начинающий с нуля. Поэтому он идёт раньше выбора модели.
+
+**The second matters far more than the first.** No-auth saves ten seconds; memory decides whether the agent has continuity at all.
+
+---
+
+### Шаг 5 · модуль AI Mobile Use / Step 5 · the AI Mobile Use module
+
+**Что**: модуль `agent_mobile_use_0.8.6_fluidcloud` (пакет `com.agent.mobileuse`), источник — [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android) (MIT).
+
+**What**: module `agent_mobile_use_0.8.6_fluidcloud` (package `com.agent.mobileuse`), upstream [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android) (MIT).
+
+Делает три вещи; без любой из них форма неполна:
+
+| Возможность / Capability | Компонент / Component | Что видно / What you see |
+|---|---|---|
+| Плитка / tile entry | плитка быстрых настроек | одно нажатие в центре управления открывает консоль |
+| Капсула состояния / status capsule | `GlowService` + рендер капсулы | постоянна в строке состояния, нажатие разворачивает карточку |
+| Виртуальный дисплей / virtual display | `vd_server` | агент работает на втором экране; основной остаётся вам |
+
+**Установка**:
+
+1. Менеджер модулей → «установить из файла» → выбрать zip.
+2. **Не перезагружайтесь сразу.** Запустите службу вручную один раз и убедитесь, что она работает:
+
+```sh
+su -c 'am start-service com.agent.mobileuse/.GlowService' 2>&1 | head -3
+```
+
+3. Только когда служба числится запущенной, добавьте плитку в настройках.
+
+**Ловушка: перезагрузка сразу после установки может застать незавершённую инициализацию первого запуска.** Порядок: установка → ручной запуск → проверка → перезагрузка.
+
+**The trap: rebooting right after install can hit an unfinished first-run init.**
+
+**Проверка**:
+
+```sh
+dumpsys activity services com.agent.mobileuse | grep -c "ServiceRecord"
+```
+
+Больше нуля — служба зарегистрировалась.
+
+---
+
+### Шаг 6 · автозапуск / Step 6 · wire it into boot
+
+К этому моменту все три части работают вручную — но **одна перезагрузка стирает всё**. Этот шаг связывает их.
+
+**Скрипт живёт на стороне хоста, никогда внутри chroot.** Демон внутри chroot умирает вместе с пространством имён монтирования и уносит `/dev` (см. §5).
+
+**It goes on the host side, never inside the chroot.** A daemon inside the chroot dies with the mount namespace and takes `/dev` with it.
+
+```sh
+# /data/adb/service.d/start-ai-host.sh
+#!/system/bin/sh
+
+ROOTFS="/data/Ubuntu"          # должен совпадать с реальным путём из шага 1
+DSH_PORT=3080
+
+log() { echo "[$(date '+%F %T')] $*" >> /data/local/tmp/ai-host.log; }
+
+# ждём, пока chroot действительно смонтируется — не ставим на sleep
+i=0
+while [ $i -lt 60 ]; do
+  [ -d "$ROOTFS/usr/bin" ] && grep -q "$ROOTFS/proc" /proc/mounts && break
+  i=$((i+1)); sleep 2
+done
+
+# идемпотентность: если dsh уже работает, второй не запускаем
+if ! ps -A 2>/dev/null | grep -q "[d]sh --profile"; then
+  nsenter -t 1 -m -- chroot "$ROOTFS" /usr/bin/env \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    /bin/sh -c "cd /root && setsid dsh --profile web --port $DSH_PORT --no-open >> /data/local/tmp/dsh.log 2>&1 < /dev/null &"
+  log "dsh started"
+else
+  log "dsh already running"
+fi
+```
+
+```sh
+chmod 755 /data/adb/service.d/start-ai-host.sh
+```
+
+**Три жёстких требования** (§5 раскрывает; повторяю, потому что этот скрипт ломают постоянно):
+
+1. **Идемпотентность** — сначала проверка живучести, иначе два dsh дерутся за 3080
+2. **Самостоятельное ожидание** — при загрузке chroot ещё не смонтирован; `sleep 5` — это ставка
+3. **Свои журналы с ротацией** — месяц без присмотра заполнит раздел
+
+**Проверка (на этом шаге нужна перезагрузка)**:
+
+```sh
+reboot
+# через минуту подключитесь заново:
+ss -ltnp | grep 3080
+cat /data/local/tmp/ai-host.log
+```
+
+В журнале `dsh started`, порт слушается — автозапуск работает.
+
+**Важная ловушка: `service.d` выполняет только `*.sh` верхнего уровня.** Скрипты в подкаталогах не выполняются никогда. Аккуратный подкаталог — аккуратный способ никогда не запуститься.
+
+**Critical: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run.**
+
+---
+
+### Шаги 7–8 / Steps 7–8
+
+Настройка сосуществования — §4, чек-лист приёмки — §6. Только после обоих устройство готово быть повседневным телефоном.
+
+Coexistence tuning is §4, the acceptance checklist is §6. Both done, and the device is ready to be a daily phone.
+
+---
+
+### Проверка одной командой / One-shot check
+
+Когда всё установлено, запустите это, чтобы увидеть, держится ли цепочка целиком:
+
+```sh
+echo "=== chroot ==="        ; grep -c "$ROOTFS" /proc/mounts
+echo "=== node ==="          ; nsenter -t 1 -m -- chroot "$ROOTFS" /usr/local/bin/node -v 2>/dev/null
+echo "=== dsh слушает ==="    ; ss -ltnp 2>/dev/null | grep 3080
+echo "=== dsh процесс ==="    ; ps -A 2>/dev/null | grep -c "[d]sh --profile"
+echo "=== mobileuse ==="     ; dumpsys activity services com.agent.mobileuse 2>/dev/null | grep -c ServiceRecord
+echo "=== автозапуск ==="     ; ls -l /data/adb/service.d/*.sh 2>/dev/null
+```
+
+Шесть строк с осмысленным выводом — цепочка собрана. Пустая строка отправляет вас назад к соответствующему шагу.
+
+Six lines, all with sensible output, means the chain is wired.
+
+---
 ## Подробности сборки / Build notes
 
 Восемь шагов выше — скелет. Здесь то, на чём люди реально застревают. **Раздел 0 — до всего остального.**
+
+> **Выше — инструкция, здесь — обоснование.** Где именно рвётся и почему компромиссы такие.
+>
+> **The walkthrough above is the manual; this section is the reasoning.**
 
 The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
 
@@ -522,6 +843,37 @@ I am not going to prove anything with screenshots — screenshots can be edited,
 
 ---
 
+## О ссылках и распространении / On links and sharing
+
+Раздел объясняет, почему ссылки даются скупо.
+
+This section explains why links are handed out sparingly.
+
+**Даны домашние страницы репозиториев, а не прямые ссылки на пакеты.** Каждый модуль указывает на репозиторий GitHub, и читатель сам скачивает из Releases. Причины две: прямые ссылки умирают с каждой версией, а зайдя на страницу Releases, видно номер версии и историю обновлений — проверить дату публикации до установки дешевле, чем разбираться после.
+
+**Repository home pages, not direct package links.** Direct links rot with every version, and the Releases page shows the version and history.
+
+**Ссылки только на репозитории самих авторов.** Всё указывает на домашнюю страницу оригинального автора или исходного проекта. Никакого перехостинга, зеркал, «всё-в-одном сборок» и никакого распространения в любой форме.
+
+**Only the author's own repositories.** No re-hosting, no mirrors, no "all-in-one packs", no redistribution in any form.
+
+**В этом репозитории нет исполняемых инструментов.** Только документация и скриншоты — команды в тексте, читатели запускают их на своих устройствах. Поэтому каждый получает актуальный релиз автора, а не снимок, который я однажды упаковал.
+
+**This repository ships no executable tools.** Only documentation and screenshots — everyone gets the author's current release.
+
+**Перед установкой проверьте сами:**
+
+- допускает ли лицензия репозитория ваше использование
+- дату последнего коммита (если год без движения — сначала проверьте на запасном)
+- что именно делает скрипт установки (`cat customize.sh` / `service.sh` — две минуты)
+
+**Before installing, check for yourself:** the license, the date of the last commit, and what the install script does.
+
+**И последнее: ни один шаг здесь не обязателен к дословному повторению.** Модуль можно заменить, порт — заменить, способ автозапуска — тоже. Сохранить нужно три вещи: chroot работает, 3080 слушает loopback, а закрытая и заново открытая сессия помнит, что вы делали сегодня. Остальные детали лучше адаптировать под своё устройство, чем копировать.
+
+**Last thing: none of this is mandatory to copy.** Three things must survive: the chroot runs, 3080 listens on loopback, and reopening a session still remembers what you did today.
+
+---
 ## Связь / Contact
 
 **Сначала Issues.** Вопросы, ошибки, предложения — в [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues): публично и находится поиском, следующий человек с той же проблемой увидит ответ, и отвечать дважды не придётся.

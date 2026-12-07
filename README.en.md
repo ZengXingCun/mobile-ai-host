@@ -157,9 +157,291 @@ Zero to one. Every step is public knowledge; the hard part is integration discip
 
 ---
 
+## Full deployment walkthrough
+
+This is the zero-to-one executable path: from flashing the first module to the final acceptance command. Every step has a verification command — **do not move on until the previous one passes.**
+
+> **Read this first.** What follows is a **rough flow**, not a character-for-character install script. Module names, package names, ports, paths and the autostart mechanism are this device's choices — a different phone, a different OS build, or a different preference all change them. **The flow is enough to reproduce the same form factor; it will not make every decision for you.** Each section marks what is yours to decide.
+
+### The order matters
+
+```
+Step 0  spare phone + rehearsed recovery chain
+Step 1  host module: the chroot container
+Step 2  inside chroot: Node.js 22
+Step 3  inside chroot: DSH itself
+Step 4  DSH plugins: local no-auth → memory
+Step 5  host module: AI Mobile Use (tile + capsule + virtual display)
+Step 6  autostart: chain the above into boot
+Step 7  coexistence tuning (see §4 below)
+Step 8  acceptance checklist
+```
+
+**Why this order**: steps 1–4 touch only the inside of the chroot — mistakes there leave the host untouched and can be wiped wholesale. From step 5 you start touching host-side services and entry points, where mistakes affect the whole device. **Layer the risk: do the easily-reversible part first.**
+
+---
+
+### Step 1 · the chroot container module
+
+**What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android) (module id `auto_ubuntu`, ships an Ubuntu 26.04 ARM64 rootfs).
+
+> Note: this repository **declares no license** (GitHub shows none). No license means all rights reserved by default — fine for personal use, but contact the author before redistributing anything.
+
+**Install**:
+
+1. Download the module zip from the repository's Releases page (or `git clone` and zip the directory yourself).
+2. In your module manager, choose "install from local" and pick the zip.
+3. **Do not reboot.** The install script does exactly one thing: unpack the rootfs to the path hardcoded in the module.
+4. Open a terminal, elevate with `su`, and run the launcher (here: `Ubuntu`). The first prompt is `Login:` — log in as `root`.
+
+```sh
+su
+Ubuntu
+# Login: root
+```
+
+**Verify**:
+
+```sh
+mount | grep -c "chroot\|Ubuntu"
+cat /proc/mounts | grep -E "(dev|proc|sys).*(Ubuntu|chroot)"
+```
+
+You should see `/dev`, `/proc` and `/sys` bind-mounted into the chroot directory. If they are missing, it did not start.
+
+**The trap on this step**
+
+The launcher hardcodes the rootfs path internally (`/data/Ubuntu`); the `PATH` file in the module directory is only read at install time. So:
+
+- to change location, edit the launcher's variable — changing that `PATH` file does nothing, or follow §4.1 with a move/symlink
+- before changing anything, `grep -rn` to list **every** file that hardcodes that path
+
+```sh
+# see who hardcodes the path before you touch it
+grep -rn "/data/Ubuntu" /data/adb/modules/*/system/bin/ /data/adb/service.d/ 2>/dev/null
+```
+
+**Get it running before you relocate it.** Never change the path during the first deployment — having "won't start" and "path changed" as simultaneous variables makes debugging miserable.
+
+---
+
+### Step 2 · Node.js inside the chroot
+
+DSH requires Node.js 22. The distro package inside a chroot is usually far older — do not gamble on `apt install nodejs`.
+
+```sh
+# inside the chroot
+uname -m                       # must be aarch64
+apt update && apt install -y curl xz-utils
+curl -fsSL https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz -o /tmp/node.tar.xz
+mkdir -p /opt && tar -xJf /tmp/node.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+```
+
+**Verify**:
+
+```sh
+node -v     # must print v22.x
+npm -v
+```
+
+**If the chroot's glibc is old**
+
+Node 22's official binaries want a reasonably recent glibc. If `node -v` fails with `GLIBC_2.xx not found`:
+
+```sh
+ldd --version | head -1        # check the current glibc
+```
+
+Below the required version, pick one: use a glibc-compatible Node build, or upgrade the distro inside the chroot (this setup uses Ubuntu 26.04, whose glibc is recent enough). **Do not paper over it with random third-party builds** — mismatched versions are harder to debug than a clean install.
+
+---
+
+### Step 3 · deploy DSH
+
+```sh
+npm i -g @deepseek-ai/dsh
+dsh --profile web --port 3080 --no-open
+```
+
+All three flags are required:
+
+- `--profile web` — loads the web UI plugin set
+- `--port 3080` — fixed port; the tile, capsule and watchdog all look for 3080
+- `--no-open` — **without it, startup blocks trying to launch a browser that does not exist inside the chroot. The process stays alive and never binds.**
+
+**Run it by hand first.** Manual runs print everything; you see exactly which step fails. Hand it to a service only at step 6.
+
+**Verify** (second chroot terminal):
+
+```sh
+ss -ltnp | grep 3080
+# expect: LISTEN 127.0.0.1:3080  users:(("node",...))
+curl -sI http://127.0.0.1:3080 | head -1
+```
+
+**Leave it on `127.0.0.1`.** Do not add `--host 0.0.0.0` to "reach it from elsewhere" — that puts control of your device's agent on the LAN, where any host on the subnet can drive it.
+
+---
+
+### Step 4 · two plugins
+
+In the web console, open the plugin market and install in this order:
+
+**① local no-auth**
+
+```sh
+dsh plugin add github:zhj9709/dsh-local-no-auth
+```
+
+Effect: while bound to `127.0.0.1`, skip the login round-trip on every console visit.
+
+**Its one and only precondition: loopback only.** The day you bind anything other than `127.0.0.1`, remove it first — otherwise 3080 needs no credentials from anyone.
+
+**② memory**
+
+```sh
+dsh plugin add dsh-mnemon
+```
+
+Effect: three-tier memory — a runtime tier injected every turn (around a 10 KB cap), a document tier retrieved on demand, a long-term tier with semantic recall.
+
+**Restart DSH after installing** — both need a fresh load.
+
+**Verify two things**:
+
+```sh
+dsh plugin list | grep -E "no-auth|mnemon"
+```
+
+The second cannot be checked by command — check behavior: **open a new session and ask about a decision made last week.** Correct answer means the memory tier works.
+
+**Why the second matters far more than the first.** No-auth saves you ten seconds; memory decides whether the agent has continuity at all. Without it you get a smarter chat box that starts from zero every time. That is why it comes before "which model".
+
+---
+
+### Step 5 · the AI Mobile Use module
+
+**What**: module `agent_mobile_use_0.8.6_fluidcloud` (package `com.agent.mobileuse`), upstream [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android) (MIT).
+
+It does three things; miss one and the form factor is incomplete:
+
+| Capability | Component | What you see |
+|---|---|---|
+| Tile entry | quick-settings tile | one tap in the control centre opens the console |
+| Status capsule | `GlowService` + capsule renderer | persistent in the status bar, tap to expand into a paged card |
+| Virtual display | `vd_server` | the agent works on a secondary display; your main screen stays yours |
+
+**Install**:
+
+1. Module manager → "install from local" → pick the module zip.
+2. **Do not reboot immediately.** Start the service by hand once and confirm it runs:
+
+```sh
+su -c 'am start-service com.agent.mobileuse/.GlowService' 2>&1 | head -3
+```
+
+3. Only after the service shows as running, add the tile in settings.
+
+**The trap: rebooting right after install can hit an unfinished first-run init.** Order is install → start once by hand → verify → then reboot.
+
+**Verify**:
+
+```sh
+dumpsys activity services com.agent.mobileuse | grep -c "ServiceRecord"
+```
+
+Greater than 0 means the service registered.
+
+---
+
+### Step 6 · wire it into boot
+
+All three pieces run by hand now — but **one reboot clears all of it**. This step chains them.
+
+**It goes on the host side, never inside the chroot.** A daemon inside the chroot dies with the mount namespace and takes `/dev` with it (see §5).
+
+```sh
+# /data/adb/service.d/start-ai-host.sh
+#!/system/bin/sh
+
+ROOTFS="/data/Ubuntu"          # must match the real path from step 1
+DSH_PORT=3080
+
+log() { echo "[$(date '+%F %T')] $*" >> /data/local/tmp/ai-host.log; }
+
+# wait until the chroot is actually mounted — never gamble with sleep
+i=0
+while [ $i -lt 60 ]; do
+  [ -d "$ROOTFS/usr/bin" ] && grep -q "$ROOTFS/proc" /proc/mounts && break
+  i=$((i+1)); sleep 2
+done
+
+# idempotent: if dsh already runs, do not start a second one
+if ! ps -A 2>/dev/null | grep -q "[d]sh --profile"; then
+  nsenter -t 1 -m -- chroot "$ROOTFS" /usr/bin/env \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    /bin/sh -c "cd /root && setsid dsh --profile web --port $DSH_PORT --no-open >> /data/local/tmp/dsh.log 2>&1 < /dev/null &"
+  log "dsh started"
+else
+  log "dsh already running"
+fi
+```
+
+```sh
+chmod 755 /data/adb/service.d/start-ai-host.sh
+```
+
+**Three hard requirements** (§5 expands on these — repeated here because this script gets edited and broken all the time):
+
+1. **Idempotent** — check liveness first, or two `dsh` instances fight for 3080
+2. **Self-waiting** — the chroot is not mounted at boot; `sleep 5` is a gamble
+3. **Self-logging with rotation** — a month unattended fills the partition
+
+**Verify (this step needs a reboot)**:
+
+```sh
+reboot
+# after a minute, reconnect:
+ss -ltnp | grep 3080
+cat /data/local/tmp/ai-host.log
+```
+
+Log shows `dsh started` and the port is listening — autostart works.
+
+**Critical: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run.** A tidy subdirectory is a tidy way to never start.
+
+---
+
+### Steps 7–8
+
+Coexistence tuning is §4, the acceptance checklist is §6. Both done, and the device is ready to be a daily phone.
+
+---
+
+### One-shot check
+
+Once everything is installed, run this to see whether the whole thing hangs together:
+
+```sh
+echo "=== chroot ==="        ; grep -c "$ROOTFS" /proc/mounts
+echo "=== node ==="          ; nsenter -t 1 -m -- chroot "$ROOTFS" /usr/local/bin/node -v 2>/dev/null
+echo "=== dsh listener ==="  ; ss -ltnp 2>/dev/null | grep 3080
+echo "=== dsh process ==="   ; ps -A 2>/dev/null | grep -c "[d]sh --profile"
+echo "=== mobileuse ==="     ; dumpsys activity services com.agent.mobileuse 2>/dev/null | grep -c ServiceRecord
+echo "=== autostart ==="     ; ls -l /data/adb/service.d/*.sh 2>/dev/null
+```
+
+Six lines, all with sensible output, means the chain is wired. Any empty line sends you back to that step.
+
+---
+
 ## Build notes
 
 Section 0 comes before all of it.
+
+> **The walkthrough above is the manual; this section is the reasoning.** Where the flow breaks, and why the trade-offs are what they are.
 
 ### 0. Build on a spare — then it becomes the daily phone
 
@@ -396,6 +678,26 @@ How to read this:
 **Reproducing this.** Every row above runs on your own device. Your numbers will differ — model, load, battery age — but the **shape** should match: 3080 bound to loopback only, a resident agent process, continuous battery readings, storage headroom. If the shape is wrong, something in the chain is not wired.
 
 **On whether this is real.** I am not going to prove anything with screenshots — screenshots can be edited, text can be invented. There is exactly one way to verify this stack: **build it on your own device.** The table above exists only as a reference baseline — if this form factor really runs on a OnePlus Ace 6T, its readings look like this.
+
+---
+
+## On links and sharing
+
+This section explains why links are handed out sparingly.
+
+**Repository home pages, not direct package links.** Every module points at its GitHub repo and the reader downloads from Releases themselves. Two reasons: direct links rot with every version, and walking through the Releases page shows the version and update history — checking the publish date before installing beats debugging after.
+
+**Only the author's own repositories.** Every link points at the original author's or upstream project's home page. No re-hosting, no mirrors, no "all-in-one packs", no redistribution in any form.
+
+**This repository ships no executable tools.** Only documentation and screenshots — the commands are in the prose, and readers run them on their own devices. Every reader therefore gets the author's current release rather than a snapshot I happened to pack on some day.
+
+**Before installing, check for yourself:**
+
+- whether the repository's license permits the use you have in mind
+- the date of the last commit (untouched for a year? verify on the spare first)
+- what the install script actually does (`cat customize.sh` / `service.sh` — takes two minutes)
+
+**Last thing: none of this is mandatory to copy.** Swap the module, swap the port, swap the autostart mechanism. Only three things must survive: the chroot runs, 3080 listens on loopback, and reopening a session still remembers what you did today. Everything else is better adapted to your own device than copied verbatim.
 
 ---
 

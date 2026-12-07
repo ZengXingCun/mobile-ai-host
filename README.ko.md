@@ -186,9 +186,330 @@ Zero to one. Every step is public knowledge; the hard part is integration discip
 
 ---
 
+## 전체 배포 절차 / Full deployment walkthrough
+
+이것은 0에서 1까지의 실행 가능한 절차입니다. 첫 모듈 설치부터 마지막 검증 명령까지. 각 단계마다 확인 명령이 있습니다 — **이전 단계가 통과하지 않으면 다음으로 가지 마세요.** 중간에 반쯤 만든 상태로 막히는 것이 처음부터 다시 하는 것보다 시간이 더 듭니다.
+
+> **먼저 경계를 분명히 합니다.** 아래는 **대략적인 흐름**이며, 글자 하나까지 그대로 돌아가는 설치 스크립트가 아닙니다. 모듈명, 패키지명, 포트, 경로, 자동 기동 방식은 모두 이 기기에서의 선택입니다 — 기종, OS 빌드, 취향이 바뀌면 전부 바뀝니다. **이 흐름이면 같은 형태를 복제할 수 있지만, 모든 결정을 대신해 주지는 않습니다.** 어디가 직접 정할 부분인지는 각 절에 「교체 가능」으로 표시합니다.
+>
+> **Read this first.** What follows is a **rough flow**, not a character-for-character install script.
+
+This is the zero-to-one executable path: from flashing the first module to the final acceptance command. Every step has a verification command — **do not move on until the previous one passes.**
+
+### 순서가 중요합니다 / The order matters
+
+```
+0단계  예비 기기 + 복구 경로 연습
+1단계  호스트 모듈: chroot 컨테이너
+2단계  chroot 내부: Node.js 22
+3단계  chroot 내부: DSH 본체
+4단계  DSH 플러그인: 로컬 인증 생략 → 메모리
+5단계  호스트 모듈: AI Mobile Use (타일 + 캡슐 + 가상 디스플레이)
+6단계  자동 기동: 위를 부팅 시점에 연결
+7단계  공존 조정 (아래 §4)
+8단계  수용 체크리스트
+```
+
+**왜 이 순서인가**: 1~4단계는 chroot 내부만 건드립니다. 실패해도 호스트는 무사하고, 통째로 지우고 다시 할 수 있습니다. 5단계부터 호스트 측 서비스와 진입점을 건드리므로 실패가 기기 전체에 미칩니다. **위험을 층으로 나누고, 되돌리기 쉬운 것부터 합니다.**
+
+**Why this order**: steps 1–4 touch only the inside of the chroot — mistakes leave the host untouched. From step 5 you touch host-side services and entry points, where mistakes affect the whole device. **Layer the risk.**
+
+---
+
+### 1단계 · chroot 컨테이너 모듈 / Step 1 · the chroot container module
+
+**무엇을 쓰나**: ARM64 Android용 Magisk/KernelSU 모듈 형식의 Ubuntu chroot 배포 도구. 이 기기에서는 [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android)(모듈 id `auto_ubuntu`, Ubuntu 26.04 ARM64 rootfs 동봉)를 씁니다.
+
+**What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android).
+
+> 주의: 이 저장소는 **라이선스를 명시하지 않았습니다**(GitHub상 no license). 라이선스 미명시는 기본적으로 모든 권리 보유를 뜻하며, 엄밀히는 개인 용도에 한합니다. 재배포 전에 작성자에게 확인하세요.
+>
+> Note: this repository **declares no license**. Contact the author before redistributing.
+
+**설치**:
+
+1. 저장소 Releases에서 모듈 zip을 받습니다(또는 `git clone` 후 디렉터리를 zip으로).
+2. 모듈 관리자에서 "로컬에서 설치"를 골라 zip을 지정합니다.
+3. **재부팅하지 마세요.** 설치 스크립트가 하는 일은 하나뿐 — rootfs를 모듈에 하드코딩된 경로로 푸는 것.
+4. 터미널에서 `su`로 권한을 얻고 실행 명령(이 모듈은 `Ubuntu`)을 입력합니다. 처음엔 `Login:`이 뜨면 `root`로 로그인.
+
+```sh
+su
+Ubuntu
+# Login: root
+```
+
+**확인**:
+
+```sh
+mount | grep -c "chroot\|Ubuntu"
+cat /proc/mounts | grep -E "(dev|proc|sys).*(Ubuntu|chroot)"
+```
+
+chroot 디렉터리에 `/dev`, `/proc`, `/sys`가 bind 되어 있으면 뜬 것입니다. 없으면 안 뜬 것입니다.
+
+**이 단계의 함정**
+
+이 모듈의 실행 스크립트는 rootfs 경로를 **내부에 하드코딩**합니다(`/data/Ubuntu`). 모듈 디렉터리의 `PATH` 파일은 설치 시에만 읽힙니다. 즉:
+
+- 위치를 바꾸려면 `PATH` 파일이 아니라 실행 스크립트 쪽 변수를 고쳐야 합니다(또는 §4.1대로 이동/링크)
+- 바꾸기 전에 `grep -rn`으로 **모든** 하드코딩 지점을 나열하세요
+
+```sh
+# 건드리기 전에 경로를 쓰는 파일 전부 확인
+grep -rn "/data/Ubuntu" /data/adb/modules/*/system/bin/ /data/adb/service.d/ 2>/dev/null
+```
+
+**먼저 돌리고 나서 옮기세요.** 첫 배포에서 경로 변경을 동시에 하지 마세요. "안 뜬다"와 "경로를 바꿨다"가 동시에 존재하면 원인 분리가 지옥이 됩니다.
+
+**Get it running before you relocate it.** Never change the path during the first deployment.
+
+---
+
+### 2단계 · chroot 안에 Node.js / Step 2 · Node.js inside the chroot
+
+DSH는 Node.js 22를 요구합니다. chroot 안의 배포판 Node는 대개 너무 낡았습니다. `apt install nodejs`로 버전을 걸지 마세요.
+
+DSH requires Node.js 22. The distro package inside a chroot is usually far older — do not gamble on `apt install nodejs`.
+
+```sh
+# chroot 안에서
+uname -m                       # aarch64 여야 함
+apt update && apt install -y curl xz-utils
+curl -fsSL https://nodejs.org/dist/v22.19.0/node-v22.19.0-linux-arm64.tar.xz -o /tmp/node.tar.xz
+mkdir -p /opt && tar -xJf /tmp/node.tar.xz -C /opt
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/node /usr/local/bin/node
+ln -sf /opt/node-v22.19.0-linux-arm64/bin/npm  /usr/local/bin/npm
+```
+
+**확인**:
+
+```sh
+node -v     # v22.x 가 나와야 함
+npm -v
+```
+
+**glibc가 낡은 경우**
+
+Node 22 공식 바이너리는 비교적 최신 glibc를 요구합니다. `node -v`가 `GLIBC_2.xx not found`로 죽으면:
+
+```sh
+ldd --version | head -1        # 현재 glibc 확인
+```
+
+요구 버전보다 낮으면 두 가지 중 하나입니다. glibc 호환 Node 빌드를 쓰거나, chroot 안의 배포판을 올리세요(이 기기는 Ubuntu 26.04라 glibc가 충분히 새롭습니다). **출처 불명의 서드파티 빌드로 덮지 마세요** — 버전 불일치는 설치를 안 한 것보다 원인 파악이 어렵습니다.
+
+If `node -v` fails with `GLIBC_2.xx not found`, use a glibc-compatible build or upgrade the distro inside the chroot.
+
+---
+
+### 3단계 · DSH 배포 / Step 3 · deploy DSH
+
+```sh
+npm i -g @deepseek-ai/dsh
+dsh --profile web --port 3080 --no-open
+```
+
+세 인자 모두 필수입니다:
+
+- `--profile web` — 웹 UI용 플러그인 묶음을 로드
+- `--port 3080` — 고정 포트. 타일·캡슐·워치독이 모두 3080을 찾습니다
+- `--no-open` — 폰 chroot 안에는 띄울 기본 브라우저가 없습니다. **빼면 브라우저를 열려는 단계에서 멈추고, 프로세스는 살아 있는데 절대 바인딩하지 않습니다**
+
+All three flags are required. Without `--no-open` the startup blocks trying to launch a browser that does not exist inside the chroot.
+
+**먼저 수동으로 돌리세요.** 수동이면 출력이 전부 보여서 어디서 실패했는지 한눈에 보입니다. 서비스에 맡기는 건 6단계에서.
+
+**Run it by hand first.** Manual runs print everything.
+
+**확인**(다른 chroot 터미널):
+
+```sh
+ss -ltnp | grep 3080
+# 기대: LISTEN 127.0.0.1:3080  users:(("node",...))
+curl -sI http://127.0.0.1:3080 | head -1
+```
+
+**기본값 `127.0.0.1`은 정확하니 그대로 두세요.** "밖에서도 접속하고 싶다"고 `--host 0.0.0.0`을 넣지 마세요 — 기기의 AI 제어권을 LAN에 두는 것이고, 같은 서브넷의 누구나 에이전트를 조작할 수 있습니다.
+
+**Leave it on `127.0.0.1`.** Do not add `--host 0.0.0.0`.
+
+---
+
+### 4단계 · 플러그인 두 개 / Step 4 · two plugins
+
+웹 콘솔에서 플러그인 마켓을 열고 순서대로 설치합니다:
+
+**① 로컬 인증 생략 / local no-auth**
+
+```sh
+dsh plugin add github:zhj9709/dsh-local-no-auth
+```
+
+효과: `127.0.0.1`에 바인딩된 동안 콘솔에 들어갈 때마다의 로그인 왕복을 생략합니다.
+
+**안전 전제는 단 하나: 루프백에서만 대기할 것.** 공인 또는 LAN 바인딩으로 바꾼 날에는 가장 먼저 이것을 제거하세요. 그러지 않으면 3080은 누구에게도 자격 증명을 요구하지 않습니다.
+
+**Its one and only precondition: loopback only.**
+
+**② 메모리 / memory**
+
+```sh
+dsh plugin add dsh-mnemon
+```
+
+효과: 3계층 메모리 — 매 턴 주입되는 런타임 계층(약 10 KB 상한), 필요 시 검색하는 문서 계층, 의미 검색의 장기 계층.
+
+**설치 후 DSH를 재시작**하세요. 둘 다 다시 읽어야 합니다.
+
+**두 가지 확인**:
+
+```sh
+dsh plugin list | grep -E "no-auth|mnemon"
+```
+
+두 번째는 명령으로 확인할 수 없습니다. **새 세션을 열고 지난주에 내린 결정을 물어보세요.** 답하면 메모리 계층이 도는 것입니다.
+
+**두 번째가 압도적으로 중요합니다.** 인증 생략은 10초 아끼는 것에 불과합니다. 메모리 계층은 "이 에이전트에 연속성이 있는가"를 결정합니다. 기억 없는 에이전트는 매번 0에서 시작하고, 영원히 똑똑한 채팅창일 뿐입니다. 그래서 "어떤 모델을 고를까"보다 앞에 옵니다.
+
+**The second matters far more than the first.** No-auth saves ten seconds; memory decides whether the agent has continuity at all.
+
+---
+
+### 5단계 · AI Mobile Use 모듈 / Step 5 · the AI Mobile Use module
+
+**무엇을 쓰나**: `agent_mobile_use_0.8.6_fluidcloud`(패키지명 `com.agent.mobileuse`). 업스트림은 [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android) (MIT).
+
+**What**: module `agent_mobile_use_0.8.6_fluidcloud` (package `com.agent.mobileuse`), upstream [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android) (MIT).
+
+세 가지를 합니다. 하나가 빠지면 구성이 불완전합니다:
+
+| 능력 / Capability | 구성 요소 / Component | 보이는 것 / What you see |
+|---|---|---|
+| 타일 진입점 / tile entry | 퀵 설정 타일 | 컨트롤 센터에서 한 번 눌러 콘솔 |
+| 상태 캡슐 / status capsule | `GlowService` + 캡슐 렌더링 | 상태 표시줄 상주, 탭하면 페이지 넘김 카드 |
+| 가상 디스플레이 / virtual display | `vd_server` | 에이전트는 보조 화면에서 조작, 메인 화면은 점유하지 않음 |
+
+**설치**:
+
+1. 모듈 관리자에서 "로컬에서 설치".
+2. **설치 직후 재부팅하지 마세요.** 먼저 수동으로 서비스를 한 번 띄워 동작을 확인:
+
+```sh
+su -c 'am start-service com.agent.mobileuse/.GlowService' 2>&1 | head -3
+```
+
+3. 서비스가 running 인 것을 확인한 뒤 설정에서 타일을 추가.
+
+**함정: 설치 직후 재부팅은 최초 초기화가 안 끝난 상태를 밟을 수 있습니다.** 순서는 "설치 → 수동으로 한 번 기동 → 검증 → 재부팅". **"설치 → 재부팅 → 기도"가 아닙니다.**
+
+**The trap: rebooting right after install can hit an unfinished first-run init.**
+
+**확인**:
+
+```sh
+dumpsys activity services com.agent.mobileuse | grep -c "ServiceRecord"
+```
+
+0보다 크면 서비스 등록 성공.
+
+---
+
+### 6단계 · 부팅 시 자동 기동 / Step 6 · wire it into boot
+
+여기까지 세 개 모두 수동으로 돕니다. 하지만 **한 번 재부팅하면 전부 사라집니다.** 이 단계에서 연결합니다.
+
+**호스트 측에 씁니다. chroot 안에 쓰지 않습니다.** 이유: chroot 안의 데몬은 마운트 네임스페이스와 함께 죽고, `/dev`도 가져갑니다(§5 참조).
+
+**It goes on the host side, never inside the chroot.** A daemon inside the chroot dies with the mount namespace and takes `/dev` with it.
+
+```sh
+# /data/adb/service.d/start-ai-host.sh
+#!/system/bin/sh
+
+ROOTFS="/data/Ubuntu"          # 1단계의 실제 경로와 일치시킬 것
+DSH_PORT=3080
+
+log() { echo "[$(date '+%F %T')] $*" >> /data/local/tmp/ai-host.log; }
+
+# chroot가 실제로 마운트될 때까지 기다린다 — sleep으로 걸지 말 것
+i=0
+while [ $i -lt 60 ]; do
+  [ -d "$ROOTFS/usr/bin" ] && grep -q "$ROOTFS/proc" /proc/mounts && break
+  i=$((i+1)); sleep 2
+done
+
+# 멱등: 이미 dsh가 돌고 있으면 두 번째를 띄우지 않는다
+if ! ps -A 2>/dev/null | grep -q "[d]sh --profile"; then
+  nsenter -t 1 -m -- chroot "$ROOTFS" /usr/bin/env \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    /bin/sh -c "cd /root && setsid dsh --profile web --port $DSH_PORT --no-open >> /data/local/tmp/dsh.log 2>&1 < /dev/null &"
+  log "dsh started"
+else
+  log "dsh already running"
+fi
+```
+
+```sh
+chmod 755 /data/adb/service.d/start-ai-host.sh
+```
+
+**세 가지 필수 요건**(§5에서 자세히. 이 스크립트는 자주 깨지므로 다시 적습니다):
+
+1. **멱등** — 생존 확인 후 기동. 아니면 dsh 두 개가 3080을 두고 싸웁니다
+2. **스스로 기다림** — 부팅 직후 chroot는 미마운트. `sleep 5`는 도박입니다
+3. **스스로 로그를 쓰고 로테이션** — 무인으로 한 달 돌리면 파티션이 찹니다
+
+**확인(이 단계는 재부팅이 필요합니다)**:
+
+```sh
+reboot
+# 1분 후 다시 접속해서:
+ss -ltnp | grep 3080
+cat /data/local/tmp/ai-host.log
+```
+
+로그에 `dsh started`가 있고 포트가 대기 중이면 자동 기동이 통한 것입니다.
+
+**중요한 함정: `service.d`가 실행하는 것은 최상위 `*.sh`뿐입니다.** 하위 디렉터리 스크립트는 절대 실행되지 않습니다. 잘 정돈된 하위 디렉터리는 잘 정돈된 채로 한 번도 뜨지 않는 구성입니다.
+
+**Critical: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run.**
+
+---
+
+### 7~8단계 / Steps 7–8
+
+공존 조정은 §4, 수용 체크리스트는 §6. 둘 다 끝나야 비로소 일상 기기로 쓸 수 있는 상태가 됩니다.
+
+Coexistence tuning is §4, the acceptance checklist is §6. Both done, and the device is ready to be a daily phone.
+
+---
+
+### 일괄 점검 / One-shot check
+
+전부 설치한 뒤, 이것을 실행해 전체가 연결됐는지 봅니다:
+
+```sh
+echo "=== chroot ==="        ; grep -c "$ROOTFS" /proc/mounts
+echo "=== node ==="          ; nsenter -t 1 -m -- chroot "$ROOTFS" /usr/local/bin/node -v 2>/dev/null
+echo "=== dsh 대기 ==="       ; ss -ltnp 2>/dev/null | grep 3080
+echo "=== dsh 프로세스 ==="   ; ps -A 2>/dev/null | grep -c "[d]sh --profile"
+echo "=== mobileuse ==="     ; dumpsys activity services com.agent.mobileuse 2>/dev/null | grep -c ServiceRecord
+echo "=== 자동 기동 ==="       ; ls -l /data/adb/service.d/*.sh 2>/dev/null
+```
+
+여섯 줄 모두 타당한 출력이 있으면 체인은 연결된 것입니다. 빈 줄이 있으면 그 단계로 돌아가세요.
+
+Six lines, all with sensible output, means the chain is wired.
+
+---
 ## 조립 절차 상세 / Build notes
 
 위 여덟 단계는 골격입니다. 여기서부터는 각 단계에서 실제로 사람이 막히는 지점을 씁니다. **시작 전에 0절을 읽으세요.**
+
+> **위는 절차서, 이 절은 그 이유입니다.** 어디서 막히는지, 왜 그런 취사선택인지.
+>
+> **The walkthrough above is the manual; this section is the reasoning.**
 
 The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
 
@@ -524,6 +845,37 @@ I am not going to prove anything with screenshots — screenshots can be edited,
 
 ---
 
+## 링크와 공유에 대하여 / On links and sharing
+
+이 절은 "왜 링크를 이렇게 절제해서 주는가"에 답합니다.
+
+This section explains why links are handed out sparingly.
+
+**저장소 홈페이지를 걸었지, 패키지 직링크가 아닙니다.** 모든 모듈은 GitHub 저장소를 가리키고, 독자가 Releases에서 직접 받습니다. 이유는 둘: 직링크는 버전마다 썩고, Releases 페이지를 직접 열면 버전 번호와 갱신 이력이 보입니다 — 설치 전에 배포일을 보는 편이, 설치 후에 원인을 파는 것보다 쌉니다.
+
+**Repository home pages, not direct package links.** Direct links rot with every version, and walking the Releases page shows the version and history.
+
+**링크는 작성자 본인의 저장소만.** 모든 링크는 원저자 또는 업스트림 프로젝트의 홈페이지를 가리킵니다. 재업로드, 미러, "올인원 묶음", 어떤 형태의 재배포도 하지 않습니다.
+
+**Only the author's own repositories.** No re-hosting, no mirrors, no "all-in-one packs", no redistribution in any form.
+
+**이 저장소에는 실행 가능한 도구가 없습니다.** 문서와 스크린샷뿐입니다 — 명령은 본문에 있고, 독자는 자기 기기에서 실행합니다. 그래서 누구든 제가 어느 날 묶어둔 스냅숏이 아니라, 작성자가 공개한 최신 버전을 받게 됩니다.
+
+**This repository ships no executable tools.** Only documentation and screenshots — everyone gets the author's current release.
+
+**설치 전에 직접 확인하세요:**
+
+- 그 저장소의 라이선스가 당신의 용도를 허용하는지
+- 마지막 커밋 날짜(1년째 움직이지 않았다면 먼저 예비 기기에서 검증)
+- 설치 스크립트가 무엇을 하는지(`cat customize.sh` / `service.sh`, 2분이면 됨)
+
+**Before installing, check for yourself:** the license, the date of the last commit, and what the install script does.
+
+**마지막으로: 이 절차 어디에도 그대로 베껴야 하는 곳은 없습니다.** 모듈을 바꿔도 되고, 포트를 바꿔도 되고, 자동 기동 방식도 바꿔도 됩니다. 지켜야 할 것은 셋뿐 — chroot가 돌고, 3080이 루프백에서 대기하고, 닫았다 열어도 오늘 한 일을 기억한다. 나머지 세부는 자기 기기에 맞추는 편이 오히려 더 안정적입니다.
+
+**Last thing: none of this is mandatory to copy.** Three things must survive: the chroot runs, 3080 listens on loopback, and reopening a session still remembers what you did today.
+
+---
 ## 연락 / Contact
 
 **먼저 Issues를 써 주세요.** 질문·오류·개선 제안은 [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues)로. 공개되어 검색되므로 같은 문제를 겪는 다음 사람이 답을 찾고, 두 번 답할 필요도 없습니다.

@@ -1,5 +1,9 @@
 # スマホ AI ホスト / Mobile AI Host
 
+**一台の OnePlus を、AI が動く Linux ワークステーションに変えた — 今はこれが唯一のスマホです。**
+
+**I turned a OnePlus into an AI-capable Linux workstation — and now it is the only phone I carry.**
+
 > root 化した Android スマートフォンで、完全な Ubuntu chroot・AI エージェント実行環境・ローカル記憶層を動かす。
 > A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
@@ -190,7 +194,7 @@ The eight steps above are the skeleton. This section covers where people actuall
 
 ### 0. 予備機で組み立て、安定したらそれが日常機になる / Build on a spare — then it becomes the daily phone
 
-まず目的をはっきりさせます：**正しく仕上げれば、最終的には安定し、安全で、メイン機として使える日常端末になります。** 決済、QR スキャン、銀行、連絡先、チャット、すべて同じスマホの上で動きます。本稿の OnePlus Ace 6T は、§4 の調整をすべて終えた後、まさにその基準で使われています。
+まず目的をはっきりさせます：**正しく仕上げれば、最終的には安定し、安全で、メイン機として使える日常端末になります。** 決済、QR スキャン、銀行、連絡先、チャット、すべて携帯しているその一台の上で動きます。本稿の OnePlus Ace 6T は、§4 の調整と受け入れチェックリストをすべて終えた後、それまでの主力機を置き換えました。今はこれが唯一のスマホです。
 
 The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.** Payments, QR scans, banking, contacts, chat — all of it on the same phone.
 

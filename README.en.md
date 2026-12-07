@@ -1,5 +1,7 @@
 # Mobile AI Host
 
+**I turned a OnePlus into an AI-capable Linux workstation — and now it is the only phone I carry.**
+
 > A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
 [简体中文](README.md) | **English** | [日本語](README.ja.md) | [한국어](README.ko.md) | [Русский](README.ru.md)
@@ -161,7 +163,7 @@ Section 0 comes before all of it.
 
 ### 0. Build on a spare — then it becomes the daily phone
 
-The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.** Payments, QR scans, banking, contacts, chat — all of it on the same phone. The OnePlus Ace 6T documented here is used exactly that way after the full tuning in §4.
+The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device** — payments, QR scans, banking, contacts, chat, all of it, on the phone you actually carry. The OnePlus Ace 6T documented here replaced its predecessor once the tuning in §4 and the acceptance checklist were both done. It is now the only phone in use.
 
 The **build phase** and the **run phase** are different things:
 

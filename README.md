@@ -1,5 +1,9 @@
 # 手机 AI 主机形态 / Mobile AI Host
 
+**把一台一加改成了能跑 AI 的 Linux 工作站 —— 现在它是我唯一的手机。**
+
+**I turned a OnePlus into an AI-capable Linux workstation — and now it is the only phone I carry.**
+
 > 一台 root 过的 Android 手机，跑着完整的 Ubuntu chroot、AI Agent 运行时与本地记忆体系。
 > A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
@@ -199,7 +203,9 @@ The eight steps above are the skeleton. This section covers where people actuall
 
 ### 0. 先在备用机上搭，稳定后它就是日用机 / Build on a spare — then it becomes the daily phone
 
-先说清楚目标：**这套形态做成了，最终就是一台稳定、安全、可以当主用机使的日常设备。** 支付、扫码、银行、通讯录、聊天，一样不少地跑在它上面。本文记录的这台一加 Ace 6T，做完全部调优后就是按这个标准在用的。
+先说清楚目标：**这套形态做成了，最终就是一台稳定、安全、可以当主用机使的日常设备。** 支付、扫码、银行、通讯录、聊天，一样不少地跑在它上面。本文记录的这台一加 Ace 6T，做完全部调优、验收清单逐条通过之后，就替代了原来的主力机——现在它是这台设备唯一的手机。
+
+The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device** — payments, QR scans, banking, contacts, chat, all of it, on the phone you actually carry. The OnePlus Ace 6T documented here replaced its predecessor once the tuning in §4 and the acceptance checklist were both done. It is now the only phone in use.
 
 The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.** Payments, QR scans, banking, contacts, chat — all of it on the same phone. The OnePlus Ace 6T documented here is used exactly that way after the full tuning in §4.
 

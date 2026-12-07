@@ -1,5 +1,9 @@
 # Мобильный AI-хост / Mobile AI Host
 
+**Я превратил OnePlus в Linux-станцию, умеющую запускать AI — и теперь это мой единственный телефон.**
+
+**I turned a OnePlus into an AI-capable Linux workstation — and now it is the only phone I carry.**
+
 > Android-смартфон с root, на котором работают полноценный Ubuntu chroot, среда выполнения AI-агента и локальная система памяти.
 > A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
@@ -190,7 +194,7 @@ The eight steps above are the skeleton. This section covers where people actuall
 
 ### 0. Собирайте на запасном — потом он станет основным / Build on a spare — then it becomes the daily phone
 
-Сразу о цели: **если довести до конца, получится стабильный, безопасный аппарат, пригодный как основной повседневный телефон.** Платежи, QR-коды, банк, контакты, переписка — всё на одном телефоне. OnePlus Ace 6T из этой статьи используется именно так после полной настройки из §4.
+Сразу о цели: **если довести до конца, получится стабильный, безопасный аппарат, пригодный как основной повседневный телефон.** Платежи, QR-коды, банк, контакты, переписка — всё на том телефоне, который вы носите с собой. OnePlus Ace 6T из этой статьи заменил прежний основной аппарат после настройки из §4 и прохождения чек-листа приёмки. Теперь это единственный телефон в работе.
 
 The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.**
 

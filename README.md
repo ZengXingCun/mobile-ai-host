@@ -488,6 +488,76 @@ Yes. The build walkthrough above is the full path: host module layer → chroot 
 
 ---
 
+## 实测证据 / Live evidence
+
+文档全是文字，所以这里放本机此刻的运行读数——不是示意图，是可复现的命令输出。
+
+This is documentation, so here are live readings taken from the machine itself — not diagrams, but reproducible command output.
+
+**采集时间 / Captured**: `2026-12-08T00:32:27+08:00` (Asia/Shanghai)
+
+| 项 / Item | 读数 / Reading | 命令 / Command |
+|---|---|---|
+| 内核 / Kernel | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
+| 控制台监听 / Console listener | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
+| Agent 进程存活 / Agent uptime | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
+| 宿主内存 / Host memory | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
+| 电池 / Battery | `current_now=406  voltage_now=4250000 µV  capacity=86%  health=Good` | `cat /sys/class/power_supply/battery/*` |
+| 存储 / Storage | `218G total  102G avail  54% used` | `df -h /` |
+
+几点读法 / How to read this:
+
+- **控制台只在 `127.0.0.1` 上监听。** 这不是配置示例，是此刻的 `ss` 输出。局域网里其他设备扫不到 3080。
+- **Agent 进程 RSS 约 710 MB**，`ELAPSED 02:55:38` 是它连续运行的时长——没有中途重启，说明保活链路是通的。
+- **电池读数 `current_now=406`** 是接口原值，单位随内核实现（µA 或 mA）而异，本文不换算成功率，避免给你一个编造的数字。你可以在自己机器上跑同一条命令对照。
+- **`capacity=86% / health=Good`** 是电池健康度接口，与本文「代价」一节说的「root 不损伤硬件」不是一回事——它只说明电池本身状态。
+
+- The console listens on **loopback only**. That is the live `ss` output, not a config example — no other device on the LAN can reach 3080.
+- Agent RSS is roughly 710 MB with **02:55:38 of continuous elapsed time** — no mid-run restart, so the keep-alive chain works.
+- `current_now=406` is a raw interface value; its unit (µA or mA) varies by kernel implementation. This document does **not** convert it to watts, because a fabricated wattage is worse than no number. Run the same command on your own device and compare.
+- `capacity=86% / health=Good` describes battery health only; it says nothing about software state.
+
+**自己复现 / Reproducing this**
+
+上面每一条都能在你自己的机器上跑。跑出来的数字不会和这里一样——型号、负载、电池老化程度都不同——但**形状**应该一样：3080 只绑回环、agent 进程常驻、电池读数连续、存储有余量。形状对不上，就是某个环节没接好。
+
+Every row above runs on your own device. Your numbers will differ — model, load, battery age — but the **shape** should match: 3080 bound to loopback only, a resident agent process, continuous battery readings, storage headroom. If the shape is wrong, something in the chain is not wired.
+
+**关于「这是不是真的」/ On whether this is real**
+
+我不打算用截图证明什么——截图可以 P，文字可以编。这套东西的验证方式只有一种：**你在自己的机器上把它跑起来。** 上面那张表唯一的作用是给你一个对照基线：如果一台一加 Ace 6T 上真的跑着这套形态，它的读数应该长这样。
+
+I am not going to prove anything with screenshots — screenshots can be edited, text can be invented. There is exactly one way to verify this stack: **build it on your own device.** The table above exists only as a reference baseline — if this form factor really runs on a OnePlus Ace 6T, its readings look like this.
+
+---
+
+## 交流 / Contact
+
+**优先用 Issues。** 提问、报错、改进建议都提到 [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues)——公开可检索，别人遇到同样问题时能搜到答案，你也不用重复回答。
+
+**Use Issues first.** Questions, errors and suggestions belong in [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues) — publicly searchable, so the next person with the same problem finds the answer and nobody answers twice.
+
+即时沟通 / Direct contact:
+
+| 渠道 / Channel | 值 / Value |
+|---|---|
+| QQ | `154031752` |
+| 微信 / WeChat | `XingCunWenChun` |
+
+**范围 / Scope**：只讨论这套形态本身的技术问题——模块选择、chroot 挂载、看门狗写法、DSH 配置、跨品牌适配。
+
+Technical discussion of this form factor only: module choices, chroot mounts, watchdog design, DSH configuration, cross-brand adaptation.
+
+**不做的事 / Not offered**：不代做、不接定制、不出售成品设备、不提供账号或订阅。要装什么、买什么、用什么账号，自己去官方渠道办。
+
+No commissioned builds, no custom work, no finished devices for sale, no accounts or subscriptions. Whatever you install, buy, or subscribe to, get it through official channels.
+
+**一句忠告 / One warning**：别在主力机上试这套。本文第 0 节已经说过，这里再说一遍——它是唯一一条我不希望你用实践去验证的。
+
+**Do not try this on your daily phone.** Section 0 says it, and it bears repeating: this is the one piece of advice I hope you never have to verify the hard way.
+
+---
+
 ## License
 
 CC BY-NC-SA 4.0（文档 / documentation）

@@ -147,7 +147,7 @@ The agent does not look at pixels first. It walks four tiers and **never spends 
 | 3 | **アイコン検出** — OmniParser int8、bbox のみで意味は持たない | オンデマンド | 文字のないアイコンボタン |
 | 4 | **意味的定位** — Florence-2 int8 | 約 262 MB | 1〜3 で決められないときの最後の手段 |
 
-**1〜3 を合わせて約 3.5 MB、UI 操作の 90% 以上をカバーします。** 4 は既定では読み込みません。必要時のみ単発で読み込み、終わった直後に解放し、30 秒のアイドルで watchdog が強制解放します。
+**1〜3 を合わせて約 3.5 MB、UI 操作の 90% 以上をカバーします。** 4 は既定では読み込みません。必要時のみ単発で読み込み、終わった直後に解放します。
 
 **Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is loaded per task and unloaded immediately after.
 
@@ -155,6 +155,94 @@ The agent does not look at pixels first. It walks four tiers and **never spends 
 
 That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
 
+### モデルのライフサイクル：なぜ常駐しないのか / Model lifecycle: why nothing stays resident
+
+前段で「第 4 層は既定では読み込まない」と書きました。**この一点こそが、この方式がスマホで成立する本当の理由**であり、独立して説明する価値があります。
+
+The previous paragraph says tier 4 is not loaded by default. **That single fact is why this works on a phone at all.**
+
+#### 読み込み前の四つの関門 / Four gates before loading
+
+モデルは「押せば使える」ものではありません。読み込みのたびに順に検証し、一つでも通らなければ `model_unavailable` を返して**規則と OCR の経路へ戻ります**。タスクは止めません。
+
+A model is not something you just "switch on". Four checks run in order; any failure returns `model_unavailable` and **falls back to rule/OCR**.
+
+| 関門 / Gate | 検証 / Check | 通らない場合 / On failure |
+|---|---|---|
+| 1 | マニフェストのハッシュ / manifest hash | 読み込み拒否、破損を報告 |
+| 2 | 共有ライブラリが解決できるか / libs resolve | 読み込み拒否、依存不足を報告 |
+| 3 | 空きメモリ ≥ 1800 MB | 読み込み拒否、システム OOM を避ける |
+| 4 | モデルディレクトリが読み取り専用 | 読み込み拒否、実行時の書き換えを防ぐ |
+
+三つ目の関門が重要です：**メモリが足りなければ読み込まない。読み込んでからシステムに殺されるのではなく。** 後者はメイン画面のプロセスをランダムに殺しますが、前者は単なる降級の戻り値です。
+
+The third gate is the important one: **insufficient memory means refuse, not load-and-get-killed.**
+
+#### アンロードは六段階、一つも飛ばせない / Six unload steps, none skippable
+
+視覚呼び出しが終わるたび——成功・失敗・中止・タイムアウトのいずれでも——同じ手順を通ります：
+
+1. 重みのマッピングを解放（`munmap` / バックエンド release）
+2. KV キャッシュを空にする
+3. 推論プロセス／スレッド群を破棄（`SIGTERM` → 3 秒 → `SIGKILL`）
+4. GPU / OpenCL / NPU / HTP のハンドルを閉じる
+5. `malloc_trim(0)` でヒープを返す
+6. `/proc/meminfo` の前後の空きメモリを比較
+
+**なぜ六つ全部か。** プロセスだけ kill すれば GPU/OpenCL のハンドルが残る。重みだけ munmap すればスレッドが生きている。KV キャッシュを消さなければ次回が汚れた状態から始まる。**どれか一つ飛ばすと症状は「アンロードしたのにメモリが戻らない」**——12〜16 GB のスマホでは致命的です。64 GB ではありません。
+
+**Why all six.** Skip any step and the symptom is "unloaded but memory never came back" — fatal on a phone with 12–16 GB, not 64.
+
+#### リークの判定と遮断 / How leaks are detected and contained
+
+| 判据 / Criterion | しきい値 / Threshold | 動作 / Action |
+|---|---|---|
+| アンロード前後の空きメモリ差 | ≤ 8%（約 110 MB） | 正常 |
+| 超過 | > 8% | `backend_leak` を記録し監査ログへ |
+| 連続 | 3 回 | そのバックエンドを無効化、手動修復まで |
+
+**三回で遮断。「もう一度試す」ではありません。** 遮断状態は `state/audit/backend_disabled.json` に書かれ、以後そのバックエンドの `load` は `model_unavailable` を返します。手でこのファイルを消すまで続きます。リークするバックエンドを呼び続ければ、最終的に端末の空きメモリを食い尽くします。そのとき壊れるのは agent ではなく、あなたが使っている他のアプリです。
+
+**Three strikes and the backend is cut off.**
+
+#### 30 秒の保険は、システム watchdog ではない / The 30-second backstop is not the system watchdog
+
+異常時にアンロードされなかった場合、技能自身が Python 子プロセスを起動し、**30 秒のアイドルで強制アンロード**します：
+
+If an unload is missed, the skill itself starts a Python child process that **force-unloads after 30 seconds idle**:
+
+```bash
+$SK/scripts/runner.py watchdog --idle-timeout 30   # load 時に起動、unload 後に終了
+```
+
+システムの低メモリキラー（LMK）には頼らず、ユーザーが手でバックグラウンドを消すことも想定していません——**暇になったら自分で返す。これは最適化ではなく契約の一部**です。
+
+It does not rely on the system low-memory killer, and does not expect the user to clear background apps.
+
+**名前を混同すると、調べる場所を間違えます：**
+
+**The name must not be confused — otherwise you will debug the wrong thing:**
+
+| 構成要素 / Component | 何か / What | 担当範囲 / Scope |
+|---|---|---|
+| **idle-reaper**（本プロジェクト） | 技能が起動する Python 子プロセス。PID は `state/lock/watchdog.pid` | 「モデルが暇ならアンロード」だけ |
+| **`bin/watchdog.sh`**（モジュール） | Android モジュールのシステム watchdog | chroot の自動起動 |
+
+両者は**互いに呼ばず、互いに書き換えません**。技能はシステム watchdog に触れず、システム watchdog は技能の存在を知りません。混同すると、メモリ問題の調査で誤ったログを開くことになります。
+
+They **never call or modify each other**.
+
+#### モデルが無くても動く / It still works with no model at all
+
+最も見落とされる性質：**モデル未導入・未読み込み・読み込み失敗でも、技能は完全に使えます。** 規則と OCR に戻り、タスクは完了します。複雑なアイコンボタンを取りこぼす可能性があるだけです。
+
+The most overlooked property: **model absent, not loaded, or failed to load — the skill still works fully.**
+
+つまり「モデルを入れる」は**強化であって前提条件ではありません**。だからこそ先に「前三層で 90% をカバー」と書きました。残り 10% のために 262 MB を入れる価値があるか——多くの人の答えは「ない」で、それが既定構成の姿です。
+
+So installing a model is an **enhancement, not a prerequisite**.
+
+---
 ### 出前一回の全経路 / One food order, step by step
 
 ```
@@ -185,7 +273,7 @@ That is why this runs on a phone at all: **most of the time it is not running a 
 |---|---|---|
 | 1 操作あたり / per action | 0.5〜3 秒 | 撮影 + 認識 + 注入。ツリー命中が最速、モデル使用が最遅 |
 | 追加消費電力 / extra power | 明確に増える | 二画面同時合成で GPU 負荷がほぼ倍 |
-| メモリ / memory | 常駐約 3.5 MB、第 4 段で +262 MB | モデルは使用直後に解放 |
+| メモリ / memory | 常駐約 3.5 MB、第 4 段で +262 MB | 解放後 8% 以内に戻らなければリーク記録、3 連続で遮断 |
 | 発熱 / heat | 十数分で明確に温まる | 二画面合成の物理的コストで、ソフトの不具合ではない |
 
 **速くはありません。** 出前一回で 30 秒〜1 分半、ページの複雑さと画像読み込みに左右されます。「今は手が離せないから任せる」には向きますが、「3 秒で取る」には向きません。

@@ -121,10 +121,76 @@ The agent does not look at pixels first. It walks four tiers and **never spends 
 | 3 | **Icon detection** — OmniParser int8, bounding boxes only, no semantics | on demand | text-free icon buttons |
 | 4 | **Semantic grounding** — Florence-2 int8 | ~262 MB | last resort when 1–3 cannot decide |
 
-**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after, with a 30-second idle watchdog as backstop.
+**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after.
 
 That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
 
+### Model lifecycle: why nothing stays resident
+
+The previous paragraph says tier 4 is not loaded by default. **That single fact is why this works on a phone at all** — it deserves its own explanation.
+
+#### Four gates before loading
+
+A model is not something you just "switch on". Four checks run in order before every load; any failure returns `model_unavailable` and **falls back to rule/OCR**, without blocking the task:
+
+| Gate | Check | On failure |
+|---|---|---|
+| 1 | manifest hash | refuse; report corruption |
+| 2 | shared libs resolve | refuse; report missing deps |
+| 3 | free memory ≥ 1800 MB | refuse; avoid tripping the system OOM killer |
+| 4 | model dir read-only | refuse; prevent runtime modification |
+
+The third gate is the important one: **insufficient memory means refuse, not load-and-get-killed.** The latter kills random processes on your main screen; the former is just a degraded return.
+
+#### Six unload steps, none skippable
+
+Every vision call ends the same way — success, failure, abort or timeout:
+
+1. release weight mappings (`munmap` / backend release)
+2. clear the KV cache
+3. destroy inference process/thread group (`SIGTERM` → 3 s → `SIGKILL`)
+4. close GPU / OpenCL / NPU / HTP handles
+5. `malloc_trim(0)` to hand the heap back
+6. compare free memory from `/proc/meminfo` before and after
+
+**Why all six.** Kill the process and GPU/OpenCL handles may persist; unmap the weights and threads still live; skip the KV cache and the next load starts dirty. **Skip any step and the symptom is "unloaded but memory never came back"** — fatal on a phone with 12–16 GB, not 64.
+
+#### How leaks are detected and contained
+
+| Criterion | Threshold | Action |
+|---|---|---|
+| delta after unload | ≤ 8% (≈110 MB) | normal |
+| exceeded | > 8% | flag `backend_leak`, write audit log |
+| consecutive | 3 times | backend disabled until fixed manually |
+
+**Three strikes and the backend is cut off** — not "try once more". The state goes to `state/audit/backend_disabled.json`; from then on `load` returns `model_unavailable` until you delete that file by hand. A leaking backend that keeps getting called will eventually eat all available memory, and what breaks then is not the agent but everything else you were using.
+
+#### The 30-second backstop is not the system watchdog
+
+If an unload is missed, the skill itself starts a Python child process that **force-unloads after 30 seconds idle**:
+
+```bash
+$SK/scripts/runner.py watchdog --idle-timeout 30   # started by load, exits after unload
+```
+
+It does not rely on the system low-memory killer (LMK), and does not expect the user to clear background apps: **returning memory when idle is part of the contract, not an optimization.**
+
+**The name must not be confused — otherwise you will debug the wrong thing:**
+
+| Component | What | Scope |
+|---|---|---|
+| **idle-reaper** (this project) | Python child process spawned by the skill; PID in `state/lock/watchdog.pid` | unload the model when idle |
+| **`bin/watchdog.sh`** (module) | system watchdog in the Android module | chroot autostart |
+
+They **never call or modify each other**. The skill does not touch the system watchdog, and the system watchdog does not know the skill exists. Conflating them sends you to the wrong log when debugging memory.
+
+#### It still works with no model at all
+
+The most overlooked property: **model absent, not loaded, or failed to load — the skill still works fully.** It falls back to rules and OCR, the task completes, only exotic icon buttons may be missed.
+
+So installing a model is an **enhancement, not a prerequisite**. That explains the earlier "90% covered by tiers 1–3": is the remaining 10% worth 262 MB? For most people, no — which is what the default configuration reflects.
+
+---
 ### One food order, step by step
 
 ```
@@ -153,7 +219,7 @@ You say: "order the usual braised chicken rice"
 |---|---|---|
 | Per action | 0.5–3 s | screenshot + recognise + inject; fastest when the UI tree hits, slowest with a model |
 | Extra power | clearly higher | two displays composing at once roughly doubles GPU load |
-| Memory | ~3.5 MB resident; +262 MB peak with tier 4 | models unload right after use |
+| Memory | ~3.5 MB resident; +262 MB peak with tier 4 | unload must return within 8% or it logs a leak; three in a row disables the backend |
 | Heat | noticeable after ten-plus minutes | the physical cost of dual composition, not a software defect |
 
 **It is not fast.** A full order takes thirty seconds to a minute and a half depending on page complexity and image loading. This suits "I am busy, handle it" — not "get it within three seconds".

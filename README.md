@@ -146,14 +146,106 @@ The agent does not look at pixels first. It walks four tiers and **never spends 
 | 3 | **图标检测** — OmniParser int8，只给 bbox 不给语义 | 按需 | 无文字的纯图标按钮 |
 | 4 | **语义定位** — Florence-2 int8，英文语义理解 | ~262 MB | 前三层都定不下来时的兜底 |
 
-**前三层合计约 3.5 MB，能覆盖 90% 以上的界面操作。** 第四层默认根本不加载——只在真的需要时载入，单次任务单次加载，任务结束立刻卸载，空闲 30 秒由 watchdog 强制清掉。
+**前三层合计约 3.5 MB，能覆盖 90% 以上的界面操作。** 第四层默认根本不加载——只在真的需要时载入，单次任务单次加载，任务结束立刻卸载。
 
-**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after, with a 30-second idle watchdog as backstop.
+**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after.
+
+
 
 这就是为什么它能跑在手机上：**大部分时候它根本没在跑模型，只是在读控件树。**
 
 That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
 
+### 模型的生命周期：为什么它不常驻内存 / Model lifecycle: why nothing stays resident
+
+上一段说第四层默认不加载。**这一点是这套方案能在手机上成立的真正原因**，值得单独讲清楚。
+
+The previous paragraph says tier 4 is not loaded by default. **That single fact is why this works on a phone at all** — it deserves its own explanation.
+
+#### 加载前四道闸 / Four gates before loading
+
+模型不是「点一下就能用」的东西。每次加载前依次校验，任一不过就直接返回 `model_unavailable`，**回落走规则和 OCR 路径**，不阻塞任务：
+
+A model is not something you just "switch on". Four checks run in order before every load; any failure returns `model_unavailable` and **falls back to rule/OCR**, without blocking the task:
+
+| 闸 / Gate | 校验 / Check | 不过怎么办 / On failure |
+|---|---|---|
+| 1 | 清单哈希 / manifest hash | 拒绝加载，报文件损坏 |
+| 2 | 动态库可解析 / shared libs resolve | 拒绝加载，报缺依赖 |
+| 3 | 可用内存 ≥ 1800 MB / free memory ≥ 1800 MB | 拒绝加载，避免触发系统 OOM |
+| 4 | 模型目录只读 / model dir read-only | 拒绝加载，防止运行期被改写 |
+
+第三道闸是硬门槛：**内存不够就不加载，而不是加载了再被系统杀掉。** 后者会在你主屏上随机杀进程，前者只是一个降级返回。
+
+The third gate is the important one: **insufficient memory means refuse, not load-and-get-killed.** The latter kills random processes on your main screen; the former is just a degraded return.
+
+#### 卸载六步，一步不能跳 / Six unload steps, none skippable
+
+每次视觉调用结束——不管成功、失败、中止还是超时——都走同一套卸载序列：
+
+Every vision call ends the same way — success, failure, abort or timeout:
+
+1. 释放权重映射（`munmap` / 后端 release）
+2. 清空 KV Cache
+3. 销毁推理进程/线程组（`SIGTERM` → 3 秒 → `SIGKILL`）
+4. 关闭 GPU / OpenCL / NPU / HTP 句柄
+5. `malloc_trim(0)` 把堆还回去
+6. 比对 `/proc/meminfo` 前后的可用内存
+
+**为什么必须六步都做。** 只 kill 进程，GPU/OpenCL 句柄可能还挂着；只 munmap 权重，推理线程还活着；不清 KV Cache，下一次加载会从脏状态开始。**任何一步跳过，表现都是「卸载了但内存没回来」**，而这种泄漏在手机上是致命的——你只有十几 GB，不是六十四。
+
+**Why all six.** Kill the process and GPU/OpenCL handles may persist; unmap the weights and threads still live; skip the KV cache and the next load starts dirty. **Skip any step and the symptom is "unloaded but memory never came back"** — fatal on a phone with 12–16 GB, not 64.
+
+#### 泄漏怎么判定、怎么止损 / How leaks are detected and contained
+
+| 判据 / Criterion | 阈值 / Threshold | 动作 / Action |
+|---|---|---|
+| 卸载前后可用内存差 / delta after unload | ≤ 8%（约 110 MB） | 正常 / normal |
+| 超过 / exceeded | > 8% | 标记 `backend_leak` 写审计日志 / flag and audit-log |
+| 连续 / consecutive | 3 次 | 该后端直接禁用，直到手工修复 / backend disabled until fixed manually |
+
+**连续三次就熔断，不是「再试一次看看」。** 熔断状态写到 `state/audit/backend_disabled.json`，此后该后端的 `load` 直接返回 `model_unavailable`，直到你手工删掉这个文件。一个会泄漏的后端持续被调用，最终会把整台设备的可用内存吃光——那时候出问题的不是 agent，是你正在用的其他应用。
+
+**Three strikes and the backend is cut off** — not "try once more". A leaking backend that keeps getting called will eventually eat all available memory, and what breaks then is not the agent but everything else you were using.
+
+#### 那个 30 秒的兜底，不是系统看门狗 / The 30-second backstop is not the system watchdog
+
+异常情况下没主动卸载，技能自己会拉起一个 Python 子进程，**空闲 30 秒就强制卸载**：
+
+If an unload is missed, the skill itself starts a Python child process that **force-unloads after 30 seconds idle**:
+
+```bash
+$SK/scripts/runner.py watchdog --idle-timeout 30   # load 时自动拉起，unload 后自动退出
+```
+
+它不依赖系统的低内存终止机制（LMK），也不指望用户手动清后台——**空闲了就自己还回去，这是契约的一部分，不是优化项。**
+
+It does not rely on the system low-memory killer, and does not expect the user to clear background apps: **returning memory when idle is part of the contract, not an optimization.**
+
+**命名上必须分清，否则会查错地方：**
+
+**The name must not be confused — otherwise you will debug the wrong thing:**
+
+| 组件 / Component | 是什么 / What | 管什么 / Scope |
+|---|---|---|
+| **idle-reaper**（本项目） | 技能自己拉的 Python 子进程，PID 记在 `state/lock/watchdog.pid` | 只管「模型闲着就卸载」 |
+| **`bin/watchdog.sh`**（模块） | Android 模块的系统看门狗，管 chroot 自启 | 和模型内存毫无关系 |
+
+两者**互不调用、互不修改**。技能不碰系统看门狗，系统看门狗也不知道技能的存在。把它们混为一谈，排查内存问题时就会翻错日志。
+
+They **never call or modify each other**. The skill does not touch the system watchdog, and the system watchdog does not know the skill exists. Conflating them sends you to the wrong log when debugging memory.
+
+#### 模型没装也能用 / It still works with no model at all
+
+这是最容易被忽略的一条：**模型未装、未加载、加载失败，技能依然完整可用**——回落规则与 OCR，任务照常完成，只是复杂图标可能点不中。
+
+The most overlooked property: **model absent, not loaded, or failed to load — the skill still works fully.** It falls back to rules and OCR, the task completes, only exotic icon buttons may be missed.
+
+所以「装模型」是**增强项，不是前置条件**。这也解释了为什么前面说前三层覆盖 90%：剩下那 10%，值得为它装 262 MB 吗？多数人的答案是不值得，这也是默认配置的样子。
+
+So installing a model is an **enhancement, not a prerequisite**. That explains the earlier "90% covered by tiers 1–3": is the remaining 10% worth 262 MB? For most people, no — which is what the default configuration reflects.
+
+---
 ### 一次点外卖的完整链路 / One food order, step by step
 
 ```
@@ -184,7 +276,7 @@ That is why this runs on a phone at all: **most of the time it is not running a 
 |---|---|---|
 | 单步耗时 / per action | 0.5–3 秒 | 截图 + 识别 + 注入；控件树命中时最快，上模型时最慢 |
 | 额外功耗 / extra power | 明显上升 | 两块屏同时在合成，GPU 负担翻倍 |
-| 内存 / memory | 常驻约 3.5 MB；加载 tier 4 时峰值 +262 MB | 模型用完即卸，不常驻 |
+| 内存 / memory | 常驻约 3.5 MB；加载 tier 4 时峰值 +262 MB | 卸载后需回落至 8% 以内，否则记一次泄漏；连续 3 次熔断 |
 | 发热 / heat | 连续操作十几分钟会明显变热 | 这是双屏合成的物理代价，不是软件缺陷 |
 
 **它不快。** 一次点外卖从搜索到结算大概半分钟到一分半，取决于页面复杂度和图片加载。这适合「我现在没空，你帮我搞定」，不适合「三秒内抢到」。

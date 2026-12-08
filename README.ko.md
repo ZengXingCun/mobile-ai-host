@@ -147,7 +147,7 @@ The agent does not look at pixels first. It walks four tiers and **never spends 
 | 3 | **아이콘 검출** — OmniParser int8, bbox만 주고 의미는 없음 | 요청 시 | 글자 없는 아이콘 버튼 |
 | 4 | **의미 정합** — Florence-2 int8 | 약 262 MB | 1~3으로 못 정할 때의 마지막 수단 |
 
-**1~3을 합쳐 약 3.5 MB, UI 조작의 90% 이상을 커버합니다.** 4는 기본으로 로드하지 않고, 필요할 때만 단발로 올려 작업 직후 해제하며, 30초 유휴 시 watchdog이 강제로 정리합니다.
+**1~3을 합쳐 약 3.5 MB, UI 조작의 90% 이상을 커버합니다.** 4는 기본으로 로드하지 않고, 필요할 때만 단발로 올려 작업 직후 해제합니다.
 
 **Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is loaded per task and unloaded immediately after.
 
@@ -155,6 +155,94 @@ The agent does not look at pixels first. It walks four tiers and **never spends 
 
 That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
 
+### 모델의 수명 주기: 왜 상주하지 않는가 / Model lifecycle: why nothing stays resident
+
+앞 단락에서 "4단계는 기본으로 로드하지 않는다"고 썼습니다. **이 한 가지가 이 방식이 폰에서 성립하는 진짜 이유**이며, 따로 설명할 가치가 있습니다.
+
+The previous paragraph says tier 4 is not loaded by default. **That single fact is why this works on a phone at all.**
+
+#### 로드 전 네 개의 관문 / Four gates before loading
+
+모델은 "누르면 바로 쓰는" 물건이 아닙니다. 로드할 때마다 순서대로 검증하고, 하나라도 통과하지 못하면 `model_unavailable`을 반환하며 **규칙과 OCR 경로로 되돌아갑니다**. 작업은 멈추지 않습니다.
+
+A model is not something you just "switch on". Four checks run in order; any failure returns `model_unavailable` and **falls back to rule/OCR**.
+
+| 관문 / Gate | 검증 / Check | 실패 시 / On failure |
+|---|---|---|
+| 1 | 매니페스트 해시 / manifest hash | 로드 거부, 손상 보고 |
+| 2 | 공유 라이브러리 해석 / libs resolve | 로드 거부, 의존성 부족 보고 |
+| 3 | 가용 메모리 ≥ 1800 MB | 로드 거부, 시스템 OOM 회피 |
+| 4 | 모델 디렉터리 읽기 전용 | 로드 거부, 실행 중 변조 방지 |
+
+세 번째 관문이 핵심입니다: **메모리가 부족하면 로드하지 않는다. 로드한 뒤 시스템에 죽는 것이 아니라.** 후자는 메인 화면의 프로세스를 무작위로 죽이지만, 전자는 단순한 성능 저하 반환값입니다.
+
+The third gate is the important one: **insufficient memory means refuse, not load-and-get-killed.**
+
+#### 언로드는 여섯 단계, 하나도 생략 불가 / Six unload steps, none skippable
+
+시각 호출이 끝날 때마다 — 성공·실패·중단·타임아웃 모두 — 같은 절차를 밟습니다:
+
+1. 가중치 매핑 해제(`munmap` / 백엔드 release)
+2. KV 캐시 비우기
+3. 추론 프로세스/스레드 그룹 파괴(`SIGTERM` → 3초 → `SIGKILL`)
+4. GPU / OpenCL / NPU / HTP 핸들 닫기
+5. `malloc_trim(0)`으로 힙 반환
+6. `/proc/meminfo`의 전후 가용 메모리 비교
+
+**왜 여섯 개 전부인가.** 프로세스만 kill하면 GPU/OpenCL 핸들이 남습니다. 가중치만 munmap하면 스레드가 살아 있습니다. KV 캐시를 비우지 않으면 다음 로드가 오염된 상태에서 시작합니다. **어느 하나를 건너뛰면 증상은 "언로드했는데 메모리가 안 돌아온다"** — 12~16 GB 폰에서는 치명적입니다. 64 GB가 아닙니다.
+
+**Why all six.** Skip any step and the symptom is "unloaded but memory never came back" — fatal on a phone with 12–16 GB, not 64.
+
+#### 누수 판정과 차단 / How leaks are detected and contained
+
+| 판정 / Criterion | 임계값 / Threshold | 동작 / Action |
+|---|---|---|
+| 언로드 전후 가용 메모리 차 | ≤ 8%(약 110 MB) | 정상 |
+| 초과 | > 8% | `backend_leak` 기록, 감사 로그 |
+| 연속 | 3회 | 해당 백엔드 비활성화, 수동 복구까지 |
+
+**세 번이면 차단. "한 번 더 해보자"가 아닙니다.** 차단 상태는 `state/audit/backend_disabled.json`에 기록되고, 이후 그 백엔드의 `load`는 `model_unavailable`을 반환합니다. 손으로 이 파일을 지울 때까지 계속됩니다. 누수하는 백엔드를 계속 호출하면 결국 기기의 가용 메모리를 다 먹습니다. 그때 망가지는 것은 agent가 아니라 당신이 쓰고 있던 다른 앱입니다.
+
+**Three strikes and the backend is cut off.**
+
+#### 30초 보험은 시스템 워치독이 아니다 / The 30-second backstop is not the system watchdog
+
+비정상적으로 언로드되지 않았을 때, 스킬이 스스로 Python 자식 프로세스를 띄워 **30초 유휴 시 강제 언로드**합니다:
+
+If an unload is missed, the skill itself starts a Python child process that **force-unloads after 30 seconds idle**:
+
+```bash
+$SK/scripts/runner.py watchdog --idle-timeout 30   # load 시 기동, unload 후 종료
+```
+
+시스템 저메모리 킬러(LMK)에 기대지 않고, 사용자가 직접 백그라운드를 정리하는 것도 전제하지 않습니다 — **놀면 스스로 돌려주는 것이 최적화가 아니라 계약의 일부**입니다.
+
+It does not rely on the system low-memory killer, and does not expect the user to clear background apps.
+
+**이름을 혼동하면 디버깅할 곳을 잘못 잡습니다:**
+
+**The name must not be confused — otherwise you will debug the wrong thing:**
+
+| 구성 요소 / Component | 무엇인가 / What | 담당 / Scope |
+|---|---|---|
+| **idle-reaper**(이 프로젝트) | 스킬이 띄우는 Python 자식 프로세스. PID는 `state/lock/watchdog.pid` | "모델이 놀면 언로드"만 |
+| **`bin/watchdog.sh`**(모듈) | Android 모듈의 시스템 워치독 | chroot 자동 기동 |
+
+둘은 **서로 호출하지도, 서로 수정하지도 않습니다**. 스킬은 시스템 워치독을 건드리지 않고, 시스템 워치독은 스킬의 존재를 모릅니다. 혼동하면 메모리 문제를 조사할 때 엉뚱한 로그를 엽니다.
+
+They **never call or modify each other**.
+
+#### 모델이 없어도 동작한다 / It still works with no model at all
+
+가장 많이 간과되는 성질: **모델 미설치·미로드·로드 실패여도 스킬은 완전히 쓸 수 있습니다.** 규칙과 OCR로 돌아가 작업은 완료되고, 복잡한 아이콘 버튼을 놓칠 수 있을 뿐입니다.
+
+The most overlooked property: **model absent, not loaded, or failed to load — the skill still works fully.**
+
+즉 "모델 설치"는 **강화이지 전제 조건이 아닙니다**. 그래서 앞에서 "앞 세 층이 90%를 커버"라고 썼습니다. 남은 10%를 위해 262 MB를 들일 가치가 있는가 — 대부분의 답은 "아니오"이고, 그것이 기본 구성의 모습입니다.
+
+So installing a model is an **enhancement, not a prerequisite**.
+
+---
 ### 배달 한 건의 전체 경로 / One food order, step by step
 
 ```
@@ -185,7 +273,7 @@ That is why this runs on a phone at all: **most of the time it is not running a 
 |---|---|---|
 | 동작 1회 / per action | 0.5~3초 | 촬영 + 인식 + 주입. 트리 적중이 가장 빠르고 모델 사용이 가장 느림 |
 | 추가 소비전력 / extra power | 분명히 증가 | 두 화면 동시 합성으로 GPU 부하가 거의 배 |
-| 메모리 / memory | 상주 약 3.5 MB, 4단계 시 +262 MB | 모델은 사용 직후 해제 |
+| 메모리 / memory | 상주 약 3.5 MB, 4단계 시 +262 MB | 해제 후 8% 이내로 돌아와야 하며, 3연속 시 차단 |
 | 발열 / heat | 십여 분이면 확실히 따뜻해짐 | 이중 합성의 물리적 비용이며 소프트웨어 결함이 아님 |
 
 **빠르지 않습니다.** 배달 한 건에 30초~1분 30초, 페이지 복잡도와 이미지 로딩에 좌우됩니다. "지금 손이 안 되니 맡긴다"에는 맞고, "3초 안에 따낸다"에는 맞지 않습니다.

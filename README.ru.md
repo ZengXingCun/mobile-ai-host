@@ -100,9 +100,268 @@ The model gateway started dropping streams. The AI traced the root cause: an ups
 - **Service orchestration and keep-alive** — multi-process supervision, boot autostart, crash recovery
 - **Рабочая память между сессиями** — сегодняшняя сессия помнит решения прошлой недели и уроки за ними
 - **Cross-session working memory** — today's session remembers last week's decisions and the lessons behind them
+- **Параллельная работа на виртуальном экране** — вы листаете видео или играете на основном, агент заказывает еду на втором; экраны не мешают друг другу (подробно в следующем разделе)
+- **Parallel operation on a virtual display** — you scroll videos or play a game on the main screen while the agent orders food on the secondary one
+- **Виртуальный экран как песочница для отладки** — hook, перехват трафика и анализ целевого приложения идут на втором экране; основной остаётся вашим, падение ничего не прерывает
+- **A virtual display as a debug sandbox** — hooks, traffic capture and analysis run on the secondary screen while the main one stays yours
 
 ---
 
+## Виртуальный дисплей: вы смотрите видео, он заказывает еду / The virtual display: you watch videos, it orders food
+
+Самая непонятая и самая ценная возможность этой конфигурации. **Это не «агент отобрал у вас экран и работает вместо вас», а «на втором экране есть второй оператор».**
+
+This is the most misunderstood and most valuable capability here. **It is not "the agent takes over your screen" — it is "a second operator on a second screen".**
+
+### Почему два экрана не мешают друг другу / Why two screens do not interfere
+
+Виртуальный дисплей в Android — это **независимый экземпляр Display** с собственной композицией и собственным каналом инъекции касаний. Важны две вещи:
+
+A virtual display on Android is an **independent Display instance** with its own composition and its own touch injection channel.
+
+| Этап / Stage | Основной экран / Main | Виртуальный / Virtual |
+|---|---|---|
+| Композиция | вывод SurfaceFlinger на панель | отдельный displayId, композиция в буфер, на стекло не выводится |
+| Инъекция касаний | `input -d 0` | `input -d <displayId>` — события уходят только этому экрану |
+| Осведомлённость приложения | обычная | приложение знает, что оно на другом экране; основной ему не виден |
+
+То есть пока вы листаете видео или играете на основном экране, агент нажимает на втором — и **эти события не попадают в очередь ввода основного экрана**. Приложение на переднем плане даже не знает, что кто-то что-то нажимает.
+
+So while you scroll videos or play a game on the main screen, the agent taps on the secondary one — and **those touch events never enter the main display's input queue.**
+
+```sh
+# посмотреть текущие дисплеи и их displayId
+dumpsys display | grep -E "mDisplayId|DisplayDeviceInfo" | head
+```
+
+### Восприятие: четыре уровня, от дешёвого / Perception: four tiers, cheap to expensive
+
+Агент не смотрит в пиксели первым делом. Он проходит четыре уровня и **никогда не тратит больше, чем требует уровень**:
+
+| Уровень / Tier | Способ / Method | Размер / Size | Покрытие / Coverage |
+|---|---|---|---|
+| 1 | **Дерево контролов** — `dump_ui` даёт text / resource-id / content-desc / bounds, сопоставление по правилам | 0 | стандартные виджеты; быстрее и точнее всего |
+| 2 | **OCR** — rapidocr (ONNX-сборка PaddleOCR), силён на целых строках по-китайски | ~3,5 МБ |自绘-интерфейсы, текст внутри картинок |
+| 3 | **Детекция иконок** — OmniParser int8, только bbox, без семантики | по требованию | кнопки-иконки без текста |
+| 4 | **Семантическая привязка** — Florence-2 int8 | ~262 МБ | последняя инстанция, когда 1–3 не справились |
+
+**Уровни 1–3 вместе — около 3,5 МБ и покрывают больше 90% взаимодействий с интерфейсом.** Уровень 4 по умолчанию не загружается; когда загружается — на одну задачу и сразу выгружается, с 30-секундным watchdog по простою в качестве страховки.
+
+**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.**
+
+Именно поэтому это работает на телефоне: **большую часть времени модель не работает — читается дерево.**
+
+That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
+
+### Один заказ еды, шаг за шагом / One food order, step by step
+
+```
+Вы: «закажи ту же курицу с рисом»
+  ↓
+① запустить приложение доставки на виртуальном экране (не на основном)
+   am start --display <id> ...
+  ↓
+② скриншот (screencap -d <id>), длинная сторона ужимается до ≤1280
+   исходник 1264×2800 → 577×1280, scale ≈ 2.19
+  ↓
+③ восприятие: dump_ui ищет поле поиска → попадание, используем сразу
+  ↓
+④ инъекция: input -d <id> tap <x*scale> <y*scale>
+  ↓
+⑤ ввести название блюда → выбрать первый результат → в корзину → к оплате
+  ↓
+⑥ остановиться на странице оплаты и прислать вам скриншот
+```
+
+**Необратимый шаг остаётся человеку.** Агент не должен нажимать «оплатить». Он оставляет интерфейс, вы переключаетесь, смотрите и нажимаете сами.
+
+**Keep the irreversible step human.** The agent should not press "pay".
+
+### Производительность и цена (честно) / Performance and cost (honest)
+
+| Пункт / Item | Замер / Measured | Примечание / Note |
+|---|---|---|
+| На одно действие | 0,5–3 с | скриншот + распознавание + инъекция; быстрее всего при попадании в дерево |
+| Доп. энергопотребление | заметно выше | две композиции одновременно, нагрузка на GPU почти двойная |
+| Память | ~3,5 МБ резидентно; +262 МБ при уровне 4 | модели выгружаются сразу после использования |
+| Нагрев | заметен после десяти с лишним минут | физическая цена двойной композиции, а не дефект ПО |
+
+**Это не быстро.** Полный заказ — от тридцати секунд до полутора минут, в зависимости от сложности страницы и загрузки картинок. Годится для «я занят, разберись», не годится для «успей за три секунды».
+
+**It is not fast.** A full order takes thirty seconds to a minute and a half.
+
+### Для чего это не стоит использовать / What not to use it for
+
+- **Сценарии, где гонка идёт на секунды** (лимитированные распродажи, старт продаж билетов) — несправедливо к платформе и не то, что стоит отдавать автоматике
+- **Игровые действия с миллисекундной реакцией** — по той же причине
+- **Платежи, переводы, смена пароля** — необратимые действия не для автоматизации
+- **Финансовые интерфейсы со строгим контролем рисков** — часть приложений отказывается работать на втором экране
+
+### Граница: он не подглядывает в основной экран / Boundary: it never peeks at your main screen
+
+В реализацию вшиты два жёстких правила:
+
+Two hard rules are baked into the implementation:
+
+1. **`target_display` задаёт вызывающая сторона, навык только читает.** Нет цели — нет действия, никаких догадок.
+2. **Никакой постоянной службы доступности.** Дерево снимается один раз на шаг и сразу освобождается. Ничего не висит в фоне и не следит за каждым вашим экраном.
+
+1. **`target_display` is injected by the caller and only read by the skill.**
+2. **No persistent accessibility service.** The UI tree is dumped once per step and released.
+
+Вместе это значит: **он видит только тот экран и то приложение, на которое вы явно указали.** Чат, банк и фотографии на основном экране просто не попадают в его поле зрения.
+
+Together: **it sees only the screen and app you explicitly point it at.**
+
+---
+## Виртуальный дисплей как песочница для отладки / The virtual display as a debug sandbox
+
+Заказ еды — это начальный пример. Настоящая ценность вот в чём: **отладка приложения и использование телефона становятся двумя разными занятиями.**
+
+Ordering food is the entry-level example. The real value: **debugging an app and using the phone become two separate activities.**
+
+### Почему именно виртуальный дисплей / Why the virtual display is the right place
+
+Сложность обычной отладки не в технике, а во **взаимных прерываниях**: смотришь на целевое приложение — не можешь заниматься ничем другим; приложение падает — экран мигает; звонок посреди hook — сессия мертва.
+
+Ordinary debugging is not hard technically — the problem is **mutual interruption**.
+
+Перенесите это на виртуальный дисплей — и конфликты исчезают:
+
+Move it to a virtual display and all of it goes away:
+
+| Конфликт / Conflict | Основной экран / Main | Виртуальный / Virtual |
+|---|---|---|
+| Занятость экрана | целевое приложение занимает всё | вывод на второй экран; основной свободен |
+| Влияние падения | основной мигает, уходит в лончер | второй пересоздаётся; основной не замечает |
+| Ваш ввод | нельзя ничего трогать | листайте видео, играйте, отвечайте |
+| Инъекция касаний | конкурирует с вашим вводом | `-d <id>`, отдельный канал, без конкуренции |
+
+**Причина та же, что в разделе про еду**: виртуальный дисплей — независимый Display; события ввода несут displayId и идут по двум непересекающимся очередям.
+
+**Same reason as the food-ordering section**: input events travel two queues that never intersect.
+
+### Цепочка hook / The hook chain
+
+Frida цепляется к **процессу**, а не к экрану — поэтому эти две вещи естественно разделены: процесс живёт на втором экране, hook ставится с той стороны, где вы находитесь.
+
+Frida attaches to a **process**, not a screen — so the two are naturally decoupled.
+
+```sh
+# ① запустить frida-server на устройстве (версия должна совпадать с клиентом)
+su -c '/data/local/tmp/frida-server -l 127.0.0.1:27042 &'
+
+# ② сверить версии; если расходятся — сначала выровнять
+frida --version
+su -c '/data/local/tmp/frida-server --version'
+```
+
+**Эти инструменты обычно не предустановлены — проверьте до того, как писать скрипты:**
+
+**These tools are usually not pre-installed — check before you script anything:**
+
+```sh
+command -v frida tshark mitmproxy tcpdump    # что пусто — поставить или закинуть
+```
+
+- нужны и `frida`, и `frida-server`, причём **версии должны совпадать** (здесь измерено: 17.24.2 / android-arm64)
+- `tshark`: `apt install -y tshark` внутри chroot
+- `tcpdump`: на Android обычно отсутствует; нужен статический aarch64-бинарник в `/data/local/tmp` и `chmod 755`
+- `mitmproxy`: `pipx install mitmproxy` или `apt install mitmproxy` внутри chroot
+
+```sh
+# ③ поднять целевое приложение на виртуальном экране (не на основном)
+am start --display <displayId> -n com.target.app/.MainActivity
+
+# ④ когда интерфейс появился — attach по имени процесса
+frida -U -n com.target.app -l /root/hooks/trace.js
+```
+
+**Почему attach, а не spawn.** `frida -f` спавнит процесс на дисплее по умолчанию — вы снова оказываетесь на основном экране. Сначала `am start --display`, затем attach по имени: так принадлежность экрана остаётся под контролем.
+
+**Why attach, not spawn.** `frida -f` spawns on the default display, putting you right back on the main screen.
+
+**Окно раннего hook.** При attach между стартом процесса и загрузкой скрипта есть зазор; самая ранняя инициализация (упаковщики, проверки сертификатов, risk-SDK) может быть уже выполнена. Чтобы поймать её, нужен spawn — а это означает либо согласиться на основной экран, либо переназначить дисплей по умолчанию.
+
+**The early-hook window.** With attach there is a gap; catching the earliest init requires spawn.
+
+### Цепочка перехвата трафика / The capture chain
+
+Два пути; выбор зависит от того, нужен ли вам живой просмотр:
+
+Two paths; pick by whether you need to watch traffic live:
+
+**Путь A · офлайн-анализ pcap** — наименее инвазивный, настройки прокси приложения не трогаются.
+
+**Path A · offline pcap analysis** — least invasive.
+
+```sh
+# tcpdump на Android обычно отсутствует — закиньте статическую aarch64-сборку
+adb push tcpdump-arm64 /data/local/tmp/tcpdump
+adb shell su -c 'chmod 755 /data/local/tmp/tcpdump'
+
+# захват на устройстве (нужен root)
+su -c '/data/local/tmp/tcpdump -i any -n -s 0 -w /data/local/tmp/cap.pcap'
+
+# анализ внутри chroot; с телефона ничего не выгружается
+apt install -y tshark
+tshark -r /data/local/tmp/cap.pcap -Y "http.request" -T fields \
+  -e http.host -e http.request.uri | head -50
+```
+
+pcap ложится в `/data/local/tmp` и читается прямо из chroot — без `adb pull` туда-обратно.
+
+The pcap lands in `/data/local/tmp`, readable directly from the chroot.
+
+**Путь B · прокси внутри chroot для живого просмотра**
+
+chroot **разделяет сетевое пространство имён с Android**, поэтому прокси на 8080 внутри chroot напрямую доступен приложениям устройства по `127.0.0.1:8080` — проброс портов не нужен.
+
+The chroot **shares the network namespace with Android**.
+
+```sh
+# внутри chroot
+mitmproxy -p 8080 --set confdir=/root/.mitmproxy
+```
+
+Дальше два момента: **установить CA в системное хранилище доверия** (начиная с Android 7 пользовательские сертификаты не принимаются; кладите в `/system/etc/security/cacerts` как `<hash>.0`, лучше через модуль, а не через remount `/system`), и **разобраться с закреплением сертификата (pinning)** — почти все серьёзные приложения его делают, поэтому ошибка сертификата при включённом прокси — это работа по проекту, а не ошибка настройки. Чтобы видеть открытый текст, нужен hook на точку проверки; конкретный скрипт зависит от реализации целевого приложения.
+
+Then two things: install the CA into the system trust store, and handle certificate pinning — most real apps pin, so an error is by design.
+
+### Цена трёх нагрузок одновременно / Running all three at once
+
+| Ресурс / Resource | Прирост / Extra | Примечание / Note |
+|---|---|---|
+| CPU | заметный | игра уже занимает ядра; hook и расшифровка ложатся сверху |
+| Память | сотни МБ и выше | игра + целевое приложение + frida-server + инструменты |
+| Нагрев | быстро греется | три нагрузки сразу; теплоотвод — физический предел |
+| Батарея | садится быстро | для такого режима — от розетки |
+
+**Совмещать можно; часами — не стоит.** Реальный сценарий: целевое приложение стоит на виртуальном экране (оно статично, ест только память), вы занимаетесь своим на основном, переключаетесь, когда нужно прочитать вывод hook.
+
+**You can do it all at once; you should not do it for hours.**
+
+### Что агент автоматизирует, а что нет / How far the agent can automate this
+
+| Может / Can | Не может / Cannot |
+|---|---|
+| поднять целевое приложение на заданном дисплее | решить, «стоит ли патчить эту проверку» |
+| запускать/останавливать frida-server, сверять версии | восстановить анализируемый код при неустранённом упаковщике (отдельная задача) |
+| загрузить готовые скрипты, собрать вывод, оформить отчёт | изобрести новый подход, если первый не сработал |
+| захватить, отфильтровать, перечислить подозрительные хосты | судить, какой хост «не должен туда ходить» |
+| перезапустить после падения и повторить тот же набор | гарантировать воспроизводимость (для тайминговых задач её нет и в принципе) |
+
+**Граница проходит по «суждению», а не по «операции».** Операции автоматизируются; суждение — нет: агент не знает, что вы ищете именно сейчас.
+
+**The boundary is judgment, not operation.**
+
+### Одно жёсткое правило / One hard rule
+
+**`target_display` задаёте вы.** Агент не угадывает, какой экран целевой, и не читает интерфейс, на который вы не указали. Это вшито в реализацию, а не предложено.
+
+**You specify `target_display`.** The agent does not guess, and does not read any UI you have not pointed it at.
+
+---
 ## Сосуществование с хостом / Host coexistence design
 
 Трудное в такой двойной конфигурации — не «запустить», а «оставить хост обычным телефоном после запуска». Три инженерных решения:

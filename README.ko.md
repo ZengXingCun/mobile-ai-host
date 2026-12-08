@@ -100,9 +100,270 @@ The model gateway started dropping streams. The AI traced the root cause: an ups
 - **Service orchestration and keep-alive** — multi-process supervision, boot autostart, crash recovery
 - **세션을 넘는 작업 기억** — 오늘의 세션이 지난주의 결정과 그 배경의 교훈을 기억합니다
 - **Cross-session working memory** — today's session remembers last week's decisions and the lessons behind them
+- **가상 화면에서의 병행 작업** — 메인 화면에서 영상이나 게임을 하면서 AI가 보조 화면에서 배달을 시킵니다. 두 화면은 간섭하지 않습니다(다음 절에서 상세히)
+- **Parallel operation on a virtual display** — you scroll videos or play a game on the main screen while the agent orders food on the secondary one
+- **가상 화면을 디버그 샌드박스로** — hook, 캡처, 대상 앱 분석이 모두 보조 화면에서. 메인 화면은 그대로, 크래시가 나도 하던 일을 멈추지 않습니다
+- **A virtual display as a debug sandbox** — hooks, traffic capture and analysis run on the secondary screen while the main one stays yours
 
 ---
 
+## 가상 디스플레이: 당신은 영상, AI는 보조 화면에서 배달을 시킵니다 / The virtual display: you watch videos, it orders food
+
+이 구성에서 가장 오해받고 가장 값진 능력입니다. **"AI가 화면을 빼앗아 대신 일한다"가 아니라, "또 하나의 화면에 또 한 명의 조작자가 있다"**는 뜻입니다.
+
+This is the most misunderstood and most valuable capability here. **It is not "the agent takes over your screen" — it is "a second operator on a second screen".**
+
+### 두 화면이 간섭하지 않는 이유 / Why two screens do not interfere
+
+Android의 가상 디스플레이는 **독립된 Display 인스턴스**로, 자체 합성과 자체 터치 주입 경로를 가집니다. 핵심은 두 가지:
+
+A virtual display on Android is an **independent Display instance** with its own composition and its own touch injection channel.
+
+| 단계 / Stage | 메인 화면 / Main | 가상 화면 / Virtual |
+|---|---|---|
+| 합성 / composition | 패널로 출력 | 독립 displayId, 버퍼로 합성, 화면에 안 나옴 |
+| 터치 주입 / injection | `input -d 0` | `input -d <displayId>`, 그 화면에만 전달 |
+| 앱 인지 / app awareness | 정상 | 자기가 다른 화면에 있음을 알 뿐, 메인 화면은 못 봄 |
+
+즉 메인 화면에서 영상을 보거나 게임을 해도, AI가 보조 화면에서 탭하는 동안 **그 터치 이벤트는 메인 화면의 입력 큐에 들어가지 않습니다**. 전면 앱은 누군가 뭔가를 누르고 있다는 것조차 모릅니다.
+
+So while you scroll videos or play a game on the main screen, the agent taps on the secondary one — and **those touch events never enter the main display's input queue.**
+
+```sh
+# 현재 디스플레이와 displayId 확인
+dumpsys display | grep -E "mDisplayId|DisplayDeviceInfo" | head
+```
+
+### 인지의 네 단계: 싼 것부터 / Perception: four tiers, cheap to expensive
+
+AI는 먼저 픽셀을 보지 않습니다. 네 단계를 차례로 밟고, **싼 단계로 되면 비싼 단계는 쓰지 않습니다**:
+
+The agent does not look at pixels first. It walks four tiers and **never spends more than the tier requires**:
+
+| 단계 / Tier | 수단 / Method | 크기 / Size | 적용 범위 / Coverage |
+|---|---|---|---|
+| 1 | **컨트롤 트리** — `dump_ui`로 text / resource-id / content-desc / bounds를 받아 규칙으로 매칭 | 0 | 표준 위젯, 가장 빠르고 정확 |
+| 2 | **OCR** — rapidocr(PaddleOCR의 ONNX판), 중국어 줄 단위 인식에 강함 | 약 3.5 MB | 자체绘制 UI, 이미지 속 글자 |
+| 3 | **아이콘 검출** — OmniParser int8, bbox만 주고 의미는 없음 | 요청 시 | 글자 없는 아이콘 버튼 |
+| 4 | **의미 정합** — Florence-2 int8 | 약 262 MB | 1~3으로 못 정할 때의 마지막 수단 |
+
+**1~3을 합쳐 약 3.5 MB, UI 조작의 90% 이상을 커버합니다.** 4는 기본으로 로드하지 않고, 필요할 때만 단발로 올려 작업 직후 해제하며, 30초 유휴 시 watchdog이 강제로 정리합니다.
+
+**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is loaded per task and unloaded immediately after.
+
+이것이 폰에서 도는 이유입니다: **대부분의 시간 동안 모델은 돌지 않고, 트리만 읽고 있습니다.**
+
+That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
+
+### 배달 한 건의 전체 경로 / One food order, step by step
+
+```
+당신: "늘 먹던 닭고기 덮밥 하나"
+  ↓
+① 배달 앱을 가상 화면에서 띄운다 (메인 화면 아님)
+   am start --display <id> ...
+  ↓
+② 스크린샷(screencap -d <id>), 긴 변을 ≤1280으로 축소
+   원본 1264×2800 → 577×1280, scale ≈ 2.19
+  ↓
+③ 인지: dump_ui로 "검색창" 탐색 → 적중, 그대로 사용
+  ↓
+④ 주입: input -d <id> tap <x*scale> <y*scale>
+  ↓
+⑤ 음식명 입력 → 목록 첫 항목 탭 → 장바구니 → 결제로
+  ↓
+⑥ 결제 화면에서 멈추고 스크린샷을 보냄
+```
+
+**되돌릴 수 없는 단계는 사람에게 남깁니다.** 결제 버튼은 AI가 누르지 않습니다. 화면을 그대로 두고, 당신이 넘어가서 확인하고 직접 누릅니다.
+
+**Keep the irreversible step human.** The agent should not press "pay".
+
+### 성능과 대가(솔직하게) / Performance and cost (honest)
+
+| 항목 / Item | 실측 / Measured | 비고 / Note |
+|---|---|---|
+| 동작 1회 / per action | 0.5~3초 | 촬영 + 인식 + 주입. 트리 적중이 가장 빠르고 모델 사용이 가장 느림 |
+| 추가 소비전력 / extra power | 분명히 증가 | 두 화면 동시 합성으로 GPU 부하가 거의 배 |
+| 메모리 / memory | 상주 약 3.5 MB, 4단계 시 +262 MB | 모델은 사용 직후 해제 |
+| 발열 / heat | 십여 분이면 확실히 따뜻해짐 | 이중 합성의 물리적 비용이며 소프트웨어 결함이 아님 |
+
+**빠르지 않습니다.** 배달 한 건에 30초~1분 30초, 페이지 복잡도와 이미지 로딩에 좌우됩니다. "지금 손이 안 되니 맡긴다"에는 맞고, "3초 안에 따낸다"에는 맞지 않습니다.
+
+**It is not fast.** A full order takes thirty seconds to a minute and a half.
+
+### 쓰지 말아야 할 용도 / What not to use it for
+
+- **초 단위로 경쟁하는 상황**(한정 판매, 티켓 오픈 등) — 플랫폼에 불공정하고, 자동화에 맡길 일도 아닙니다
+- **밀리초 응답이 필요한 게임 조작** — 같은 이유
+- **결제·송금·비밀번호 변경** — 되돌릴 수 없는 동작은 자동화에 넘기지 않습니다
+- **리스크 관리가 엄격한 금융 UI** — 일부 앱은 보조 화면을 감지해 실행을 거부합니다
+
+### 경계: 메인 화면은 엿보지 않습니다 / Boundary: it never peeks at your main screen
+
+구현에 두 가지 강한 제약이 박혀 있습니다:
+
+Two hard rules are baked into the implementation:
+
+1. **`target_display`는 호출 측이 지정하고 스킬은 읽기만 합니다.** 지정이 없으면 아무것도 하지 않고, 어느 화면인지 스스로 추측하지 않습니다.
+2. **상주 접근성 서비스 금지.** 트리는 단계마다 한 번만 덤프하고 쓰고 나면 해제합니다. 모든 화면을 계속 지켜보는 백그라운드 프로세스는 남기지 않습니다.
+
+1. **`target_display` is injected by the caller and only read by the skill.**
+2. **No persistent accessibility service.** The UI tree is dumped once per step and released.
+
+둘을 합치면: **보이는 것은 당신이 명시적으로 향한 화면과 앱뿐입니다.** 메인 화면의 채팅·은행·사진은 애초에 시야에 들어오지 않습니다.
+
+Together: **it sees only the screen and app you explicitly point it at.**
+
+---
+## 가상 화면을 디버그 샌드박스로 / The virtual display as a debug sandbox
+
+배달은 입문 예제입니다. 이 구성의 진짜 가치는 여기에 있습니다: **"앱을 디버깅하는 일"과 "폰을 쓰는 일"을 완전히 분리할 수 있다**는 것.
+
+Ordering food is the entry-level example. The real value is this: **debugging an app and using the phone become two separate activities.**
+
+### 왜 가상 화면이 적합한가 / Why the virtual display is the right place
+
+전통적 디버깅의 어려움은 기술이 아니라 **상호 중단**입니다. 대상 앱을 보는 동안 다른 일을 못 하고, 앱이 죽으면 메인 화면이 깜빡이고, hook 도중 전화가 오면 세션이 끊깁니다.
+
+Ordinary debugging is not hard technically — the problem is **mutual interruption**.
+
+가상 화면으로 옮기면 그 충돌이 전부 사라집니다:
+
+Move it to a virtual display and all of it goes away:
+
+| 충돌 / Conflict | 메인 화면 / Main | 가상 화면 / Virtual |
+|---|---|---|
+| 화면 점유 / occupancy | 대상 앱이 화면을 다 씀 | 보조 화면으로 출력, 메인은 완전히 자유 |
+| 크래시 영향 / crash | 메인이 죽고 런처로 | 보조가 재구성, 메인은 모름 |
+| 당신의 조작 / input | 건드리면 간섭 | 영상도 게임도 메시지도 가능 |
+| 터치 주입 / injection | 당신 입력과 경쟁 | `-d <id>` 독립 경로, 경쟁 없음 |
+
+**이유는 배달 절과 같습니다**: 가상 화면은 독립 Display이고, 입력 이벤트는 displayId를 지니고 교차하지 않는 두 큐를 지납니다.
+
+**Same reason as the food-ordering section**: a virtual display is an independent Display; input events travel two queues that never intersect.
+
+### hook 경로 / The hook chain
+
+Frida가 붙는 대상은 **프로세스**이며 화면이 아닙니다. 그래서 둘은 자연히 분리됩니다 — 프로세스는 가상 화면에서 돌고, hook은 이쪽에서 겁니다.
+
+Frida attaches to a **process**, not a screen — so the two are naturally decoupled.
+
+```sh
+# ① 기기에서 frida-server 기동 (버전이 클라이언트와 맞지 않으면 attach 실패)
+su -c '/data/local/tmp/frida-server -l 127.0.0.1:27042 &'
+
+# ② 버전 확인. 다르면 먼저 맞추고 진행
+frida --version
+su -c '/data/local/tmp/frida-server --version'
+```
+
+**이 도구들은 대개 미리 설치되어 있지 않습니다. 스크립트 쓰기 전에 확인하세요.**
+
+**These tools are usually not pre-installed — check before you script anything:**
+
+```sh
+command -v frida tshark mitmproxy tcpdump    # 비어 있는 것은 설치/푸시
+```
+
+- `frida`와 `frida-server` 둘 다 필요하고 **버전이 일치**해야 함(이 기기 실측 17.24.2 / android-arm64)
+- `tshark`: chroot 안에서 `apt install -y tshark`
+- `tcpdump`: Android에는 보통 없음. aarch64 정적 바이너리를 `/data/local/tmp`로 push 후 `chmod 755`
+- `mitmproxy`: chroot 안에서 `pipx install mitmproxy` 또는 `apt install mitmproxy`
+
+```sh
+# ③ 대상 앱을 가상 화면에서 실행 (메인 화면 아님)
+am start --display <displayId> -n com.target.app/.MainActivity
+
+# ④ 화면이 뜨면 프로세스명으로 attach
+frida -U -n com.target.app -l /root/hooks/trace.js
+```
+
+**왜 spawn이 아니라 attach인가.** `frida -f`는 기본 디스플레이에서 프로세스를 spawn하므로 메인 화면으로 돌아갑니다. 먼저 `am start --display`로 배치한 뒤 이름으로 attach하면 화면 귀속이 통제됩니다.
+
+**Why attach, not spawn.** `frida -f` spawns on the default display, putting you right back on the main screen.
+
+**이른 시점 hook의 공백.** attach는 프로세스 시작과 스크립트 로드 사이에 틈이 있어, 최초기 초기화(패커, 인증서 검증, 리스크 SDK)가 이미 끝났을 수 있습니다. 그것을 잡으려면 spawn이 필요하고, 이는 메인 화면을 감수하거나 기본 디스플레이를 따로 바꾸는 것을 뜻합니다.
+
+**The early-hook window.** With attach there is a gap; catching the earliest init requires spawn.
+
+### 캡처 경로 / The capture chain
+
+두 갈래이고, "실시간으로 평문을 볼 필요가 있는가"로 고릅니다.
+
+Two paths; pick by whether you need to watch traffic live:
+
+**경로 A · pcap 오프라인 분석** (가장 저침습, 앱의 프록시 설정을 건드리지 않음)
+
+**Path A · offline pcap analysis** — least invasive.
+
+```sh
+# tcpdump는 Android에 보통 없음. aarch64 정적판을 push
+adb push tcpdump-arm64 /data/local/tmp/tcpdump
+adb shell su -c 'chmod 755 /data/local/tmp/tcpdump'
+
+# 기기에서 캡처 (root 필요)
+su -c '/data/local/tmp/tcpdump -i any -n -s 0 -w /data/local/tmp/cap.pcap'
+
+# chroot 안에서 분석. 기기 밖으로 내보내지 않음
+apt install -y tshark
+tshark -r /data/local/tmp/cap.pcap -Y "http.request" -T fields \
+  -e http.host -e http.request.uri | head -50
+```
+
+pcap은 `/data/local/tmp`에 떨어지고 chroot에서 그대로 읽힙니다 — `adb pull` 왕복이 필요 없습니다.
+
+The pcap lands in `/data/local/tmp`, readable directly from the chroot.
+
+**경로 B · chroot 안 프록시로 실시간 평문 확인**
+
+chroot는 Android와 **네트워크 네임스페이스를 공유**하므로, chroot에서 8080을 열면 기기의 앱은 프록시를 `127.0.0.1:8080`으로 지정하는 것만으로 붙습니다. 포트 포워딩 불필요.
+
+The chroot **shares the network namespace with Android**, so a proxy on 8080 inside the chroot is reachable at `127.0.0.1:8080`.
+
+```sh
+# chroot 안
+mitmproxy -p 8080 --set confdir=/root/.mitmproxy
+```
+
+그다음 두 가지: **CA를 시스템 신뢰 영역에 넣기**(Android 7부터 사용자 인증서를 신뢰하지 않으므로 `/system/etc/security/cacerts`에 `<hash>.0`로 배치. `/system`을 remount하는 것보다 모듈 경유가 안전), 그리고 **인증서 고정(pinning) 대응** — 제대로 된 앱은 대부분 pinning을 하므로 프록시를 세우면 인증서 오류가 나는 것은 설계대로이고 설정 실수가 아닙니다. 평문을 보려면 그 검증 지점에 대한 hook이 필요하고, 구체적 스크립트는 대상 앱 구현에 달려 있습니다.
+
+Then two things: install the CA into the system trust store, and handle certificate pinning — most real apps pin, so a proxy produces an error by design.
+
+### 셋을 동시에 돌릴 때의 비용 / Running all three at once
+
+| 자원 / Resource | 증가분 / Extra | 비고 / Note |
+|---|---|---|
+| CPU | 뚜렷함 | 게임이 이미 여러 코어를 쓰고 hook과 복호화가 겹침 |
+| 메모리 / memory | 수백 MB~ | 게임 + 대상 앱 + frida-server + 분석 도구 |
+| 발열 / heat | 금방 뜨거워짐 | 세 부하 동시. 방열이 물리적 한계 |
+| 배터리 / battery | 빠르게 소모 | 이 용도는 전원 연결 권장 |
+
+**동시에 가능하지만 오래 하지는 마세요.** 실제 사용법: 대상 앱을 가상 화면에 둔 채(정적이고 메모리만 사용) 메인 화면에서 자기 일을 합니다. hook 출력을 보고 싶을 때만 넘어가서 보고, 보면 돌아옵니다.
+
+**You can do it all at once; you should not do it for hours.**
+
+### agent가 자동화할 수 있는 범위 / How far the agent can automate this
+
+| 가능 / Can | 불가 / Cannot |
+|---|---|
+| 대상 앱을 지정 디스플레이에 실행 | "이 검증을 patch해야 하는가"를 판단 |
+| frida-server 기동/정지와 버전 확인 | 패커가 남은 상태에서 분석 가능한 코드로 복원(별개 과제) |
+| 준비된 스크립트를 걸고 출력을 모아 보고서화 | 한 번에 안 걸렸을 때 새로운 수를 발명 |
+| 캡처, 필터링, 의심 호스트 나열 | 어느 호스트가 "원래 보내면 안 되는지" 판단 |
+| 크래시 후 재기동, 같은 절차 재실행 | 매번 재현을 보장(타이밍 의존은 원래 보장 안 됨) |
+
+**경계는 "조작"이 아니라 "판단"에 있습니다.** 조작은 자동화되지만 판단은 안 됩니다 — 이번에 무엇을 찾는지 그것은 모릅니다.
+
+**The boundary is judgment, not operation.**
+
+### 하나의 강한 제약 / One hard rule
+
+**`target_display`는 당신이 지정합니다.** agent가 "어느 화면이 대상인지" 추측하지 않고, 지정하지 않은 화면을 읽지도 않습니다. 이것은 구현에 박힌 제약이며 제안이 아닙니다.
+
+**You specify `target_display`.** The agent does not guess, and does not read any UI you have not pointed it at.
+
+---
 ## 호스트 공존 설계 / Host coexistence design
 
 이 이중 구성의 어려운 점은 '돌리는 것'이 아니라 '돌린 뒤에도 호스트를 평범한 스마트폰으로 쓸 수 있는 것'입니다. 세 가지 공학적 결정:

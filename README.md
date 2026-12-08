@@ -95,13 +95,291 @@ The model gateway dropped streams. The AI traced the root cause: an upstream SSE
 
 ## 这套形态能干什么 / What this form factor can do
 
-- 逆向分析全流程在手机上闭环（脱壳 → 反编译 → 补丁 → 重签名 → 验证）
+- 逆向分析全流程在手机上闭环（解包 → 反编译 → 补丁 → 重签名 → 验证）
 - Full reverse-engineering loop closed on-device (unpack → decompile → patch → re-sign → verify)
 - 服务编排与保活：多进程守护、开机自启、故障自动恢复
 - Service orchestration & keep-alive: multi-process supervision, boot autostart, crash recovery
 - 跨会话的 AI 工作记忆：今天的会话记得上周的决策与教训
 - Cross-session AI working memory: today's session remembers last week's decisions and lessons
+- **虚拟屏上并行操作**：你在主屏刷视频、打游戏，agent 在副屏把外卖点了——两块屏互不干扰（下节详解）
+- **Parallel operation on a virtual display**: you scroll videos or play a game on the main screen while the agent orders food on the secondary one — the two never interfere (detailed in the next section)
+- **虚拟屏当调试沙箱**：hook、抓包、分析目标 App 全在副屏进行，主屏可以照常玩；崩溃不影响你正在做的事
+- **A virtual display as a debug sandbox**: hooks, traffic capture and analysis run on the secondary screen while the main one stays yours; a crash does not disturb what you were doing
 
+## 虚拟屏：你刷视频，它在副屏点外卖 / The virtual display: you watch videos, it orders food
+
+这是这套形态里最容易被误解、也最值钱的一个能力。**它不是「agent 抢了你的屏幕帮你干活」，而是「另一边屏幕上多了一个操作者」。**
+
+This is the most misunderstood and most valuable capability here. **It is not "the agent takes over your screen to work for you" — it is "a second operator on a second screen".**
+
+### 两块屏为什么互不干扰 / Why two screens do not interfere
+
+Android 的虚拟屏是一个**独立的 Display 实例**，有自己的一套合成、自己的触摸注入通道。关键在两点：
+
+A virtual display on Android is an **independent Display instance** with its own composition and its own touch injection channel. Two things matter:
+
+| 环节 / Stage | 主屏 / Main display | 虚拟屏 / Virtual display |
+|---|---|---|
+| 画面合成 / composition | 主屏 SurfaceFlinger 输出 | 独立 displayId，合成到缓冲区，不上屏 |
+| 触摸注入 / touch injection | `input -d 0` | `input -d <displayId>`，事件只投递给该屏 |
+| 前台应用感知 / app awareness | 正常 | 应用只知道自己在另一块屏上，看不到主屏 |
+
+所以你在主屏刷视频、打游戏时，agent 在副屏点击，**触摸事件根本不会进入主屏的输入队列**。主屏那个前台应用连「有别人在点东西」都不知道。
+
+So while you scroll videos or play a game on the main screen, the agent taps on the secondary one — and **those touch events never enter the main display's input queue**. The app in the foreground does not even know something else is being tapped.
+
+```sh
+# 看一眼当前有几块屏，各自的 displayId
+dumpsys display | grep -E "mDisplayId|DisplayDeviceInfo" | head
+```
+
+### 感知怎么做：四层，从便宜到贵 / Perception: four tiers, cheap to expensive
+
+agent 要「看见」并点击，靠的不是模型直接看图，而是四级递进——**能用便宜的就绝不用贵的**：
+
+The agent does not look at pixels first. It walks four tiers and **never spends more than the tier requires**:
+
+| 层 / Tier | 手段 / Method | 体积 / Size | 覆盖 / Coverage |
+|---|---|---|---|
+| 1 | **控件树 / UI tree** — `dump_ui` 拿 text / resource-id / content-desc / bounds，按规则匹配 | 0 | 标准控件，最快最准 |
+| 2 | **OCR** — rapidocr（PaddleOCR 的 ONNX 版），中文整行识别强 | ~3.5 MB | 自绘界面、图片里的文字 |
+| 3 | **图标检测** — OmniParser int8，只给 bbox 不给语义 | 按需 | 无文字的纯图标按钮 |
+| 4 | **语义定位** — Florence-2 int8，英文语义理解 | ~262 MB | 前三层都定不下来时的兜底 |
+
+**前三层合计约 3.5 MB，能覆盖 90% 以上的界面操作。** 第四层默认根本不加载——只在真的需要时载入，单次任务单次加载，任务结束立刻卸载，空闲 30 秒由 watchdog 强制清掉。
+
+**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after, with a 30-second idle watchdog as backstop.
+
+这就是为什么它能跑在手机上：**大部分时候它根本没在跑模型，只是在读控件树。**
+
+That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
+
+### 一次点外卖的完整链路 / One food order, step by step
+
+```
+你说："帮我点一份黄焖鸡，老地方"
+  ↓
+① 把外卖 App 拉起到虚拟屏（不是主屏）
+   am start --display <id> ...
+  ↓
+② 截图（screencap -d <id>），长边缩到 ≤1280
+   原图 1264×2800 → 577×1280，scale ≈ 2.19
+  ↓
+③ 感知：dump_ui 找"搜索框" → 命中，直接用
+  ↓
+④ 注入：input -d <id> tap <x*scale> <y*scale>
+  ↓
+⑤ 输入文字："黄焖鸡" → 找结果列表 → 点第一个 → 加购 → 结算
+  ↓
+⑥ 到付款页停下，把截图发给你确认
+```
+
+**门槛动作要留给人。** 付款这一步不该由 agent 替你按——它把界面停在那里，你切过去看一眼，自己点。
+
+**Keep the irreversible step human.** The agent should not press "pay". It parks the UI there, you switch over, look, and tap it yourself.
+
+### 性能与代价（诚实）/ Performance and cost (honest)
+
+| 项 / Item | 实测 / Measured | 说明 / Note |
+|---|---|---|
+| 单步耗时 / per action | 0.5–3 秒 | 截图 + 识别 + 注入；控件树命中时最快，上模型时最慢 |
+| 额外功耗 / extra power | 明显上升 | 两块屏同时在合成，GPU 负担翻倍 |
+| 内存 / memory | 常驻约 3.5 MB；加载 tier 4 时峰值 +262 MB | 模型用完即卸，不常驻 |
+| 发热 / heat | 连续操作十几分钟会明显变热 | 这是双屏合成的物理代价，不是软件缺陷 |
+
+**它不快。** 一次点外卖从搜索到结算大概半分钟到一分半，取决于页面复杂度和图片加载。这适合「我现在没空，你帮我搞定」，不适合「三秒内抢到」。
+
+**It is not fast.** A full order takes thirty seconds to a minute and a half. This suits "I am busy, handle it" — not "get it within three seconds".
+
+### 不适合拿它做的事 / What not to use it for
+
+- **需要秒级竞速的场景**（限时开售、票务抢购等）— 这类操作对平台不公平，也不该由自动化代劳
+- **需要毫秒级响应的游戏操作** — 同上
+- **支付、转账、改密码** — 不可逆动作不该交给自动化
+- **风控严格的金融类界面** — 部分应用检测到多屏会直接拒绝运行，硬上只会白费时间
+
+- **Ticket grabs, flash sales** — second-level latency loses anyway, and it is unfair to the platform
+- **Millisecond-response gameplay** — same
+- **Payments, transfers, password changes** — irreversible actions do not belong to automation
+- **Strictly risk-controlled finance UIs** — some apps refuse to run on a secondary display at all
+
+### 边界：它不会偷看你的主屏 / Boundary: it never peeks at your main screen
+
+技能有两条硬约束，写死在实现里：
+
+Two hard rules are baked into the implementation:
+
+1. **`target_display` 由调用方指定，技能只读。** 不指定就不做事，不会自己去猜哪块屏。
+2. **禁止常驻无障碍服务。** 控件树只做一次性 dump，用完即释放——不会留一个后台进程持续监听你的全部界面。
+
+1. **`target_display` is injected by the caller and only read by the skill** — no target, no action, no guessing.
+2. **No persistent accessibility service.** The UI tree is dumped once per step and released. Nothing sits in the background watching every screen you visit.
+
+这两条合起来的意思是：**它能看见的，只有你明确让它看的那块屏、那个应用。** 主屏上的聊天、银行、相册，不在它的取景框里。
+
+Together that means: **it sees only the screen and app you explicitly point it at.** Chat, banking and photos on the main display are simply not in its viewfinder.
+
+---
+## 虚拟屏当调试沙箱：hook 与抓包，主屏照常 / The virtual display as a debug sandbox
+
+点外卖只是入门示例。这套形态真正的用处在于：**把「调试一个 App」和「用手机」这两件事彻底分开**。
+
+Ordering food is the entry-level example. The real value is this: **debugging an app and using the phone become two separate activities.**
+
+### 为什么必须用虚拟屏 / Why the virtual display is the right place
+
+传统调试的麻烦不是技术难，而是**互相打断**：你要盯着目标 App 的界面，就不能同时干别的；App 崩溃重启，你的主屏跟着闪；hook 到一半来了电话，会话就断了。
+
+Ordinary debugging is not hard technically — the problem is **mutual interruption**: watch the target app and you cannot do anything else; the app crashes and your screen flickers; a call arrives mid-hook and the session dies.
+
+放到虚拟屏之后，这些冲突全部消失：
+
+Move it to a virtual display and all of it goes away:
+
+| 冲突 / Conflict | 主屏调试 / Debugging on main | 虚拟屏调试 / On virtual display |
+|---|---|---|
+| 界面占用 / screen occupancy | 目标 App 占满屏幕 | 副屏输出，主屏完全自由 |
+| 崩溃影响 / crash impact | 主屏闪退、回到桌面 | 副屏重建，主屏无感 |
+| 你的操作 / your input | 不能碰，一碰就干扰 | 主屏可以刷视频、打游戏、回消息 |
+| 触摸注入 / touch injection | 与你的操作抢输入队列 | `-d <id>` 独立通道，互不抢 |
+
+**根本原因和点外卖那节相同**：虚拟屏是独立 Display，输入事件带 displayId，走两条互不相交的队列。你在主屏玩《王者》，agent 在副屏上点 Frida 脚本的按钮，两边都不知道对方存在。
+
+**Same reason as the food-ordering section**: a virtual display is an independent Display; input events carry a displayId and travel two queues that never intersect.
+
+### hook 链路 / The hook chain
+
+Frida 附着的是**进程**，不是屏幕——所以这两件事天然解耦：进程跑在虚拟屏上，hook 就从主屏这边下。
+
+Frida attaches to a **process**, not a screen — so the two are naturally decoupled: the process runs on the virtual display, the hook is driven from wherever you are.
+
+```sh
+# ① 设备侧起 frida-server（版本必须与客户端一致，否则 attach 直接失败）
+#    server 与 python 客户端的 major.minor 必须相同
+su -c '/data/local/tmp/frida-server -l 127.0.0.1:27042 &'
+
+# ② 版本核对，不一致先统一，别急着往下走
+frida --version
+su -c '/data/local/tmp/frida-server --version'
+```
+
+**这几样工具多半不是预装的，先确认再写脚本：**
+
+**These tools are usually not pre-installed — check before you script anything:**
+
+```sh
+command -v frida tshark mitmproxy tcpdump    # 空的那几个先装/先推
+```
+
+- `frida` 与 `frida-server` 都要有，且**版本必须对上**（本机实测 17.24.2 / android-arm64）
+- `tshark`：chroot 内 `apt install -y tshark`
+- `tcpdump`：Android 侧通常没有，需要把 aarch64 静态二进制推到 `/data/local/tmp` 并 `chmod 755`
+- `mitmproxy`：chroot 内 `pipx install mitmproxy` 或 `apt install mitmproxy`
+
+```sh
+# ③ 把目标 App 拉起到虚拟屏（不是主屏）
+am start --display <displayId> -n com.target.app/.MainActivity
+
+# ④ 等界面出现后按进程名 attach（spawn 模式会回到默认屏，所以用 attach）
+frida -U -n com.target.app -l /root/hooks/trace.js
+```
+
+**为什么用 attach 而不是 spawn。** `frida -f <包名>` 是「先 spawn 再续命」，spawn 出来的进程落在默认显示上——你就又回到主屏了。先 `am start --display` 把界面放好，再按名字 attach，屏幕归属才受控。
+
+**Why attach, not spawn.** `frida -f` spawns the process on the default display, putting you right back on the main screen. Start it with `am start --display` first, then attach by name — that keeps display ownership under control.
+
+**早挂 hook 的时机问题。** attach 模式下，进程到你能挂上去之间有一段空窗，App 最早的初始化逻辑（加固壳、证书校验、风控 SDK）可能已经跑完了。要抓这些，只能 spawn——那就得接受它在主屏启动，或者用模块把默认 display 改掉。
+
+**The early-hook window.** With attach there is a gap between process start and your script loading; the earliest init (packers, certificate checks, risk SDKs) may already be done. Catching those requires spawn — which means accepting the main display, or redirecting the default display by other means.
+
+### 抓包链路 / The capture chain
+
+两条路，按「要不要在运行时看」选：
+
+Two paths; pick by whether you need to watch traffic live:
+
+**路线 A · pcap 离线分析（最省事，不影响 App 代理设置）**
+
+**Path A · offline pcap analysis** — least invasive; the app's proxy settings are untouched.
+
+```sh
+# tcpdump 在 Android 上通常没有，推一个 aarch64 静态版进去
+adb push tcpdump-arm64 /data/local/tmp/tcpdump
+adb shell su -c 'chmod 755 /data/local/tmp/tcpdump'
+
+# 设备侧抓包（需要 root）
+su -c '/data/local/tmp/tcpdump -i any -n -s 0 -w /data/local/tmp/cap.pcap'
+
+# chroot 内分析，不必传出手机
+apt install -y tshark                     # 若尚未安装
+tshark -r /data/local/tmp/cap.pcap -Y "http.request" -T fields \
+  -e http.host -e http.request.uri | head -50
+```
+
+pcap 落在 `/data/local/tmp`，chroot 内直接可读——不必 `adb pull` 出来再导入，少一步。
+
+优点：App 完全不知道被观察，改动最小。缺点：只能看到 TLS 密文，除非配合下一条路线解出明文。
+
+Pro: the app has no idea it is being watched. Con: TLS stays opaque unless combined with the next path.
+
+**路线 B · chroot 内跑代理，在线看明文**
+
+**Path B · a proxy inside the chroot for live plaintext**
+
+chroot 与 Android **共享网络命名空间**，所以 chroot 里监听 8080，设备上的 App 设代理为 `127.0.0.1:8080` 就能直接连上——不需要任何端口转发。
+
+The chroot **shares the network namespace with Android**, so a proxy listening on 8080 inside the chroot is directly reachable from apps on the device at `127.0.0.1:8080` — no port forwarding.
+
+```sh
+# chroot 内
+mitmproxy -p 8080 --set confdir=/root/.mitmproxy
+```
+
+然后两件事：
+
+1. **把 CA 装进系统信任区。** Android 7 起默认不信任用户证书，只信 `/system/etc/security/cacerts`。以 `<hash>.0` 命名（`openssl x509 -inform PEM -subject_hash_old -in ca.pem` 得到的哈希），走模块方式放进去比直接 remount `/system` 安全。
+2. **证书固定（pinning）需要额外处理。** 多数正经 App 都会做 pinning，代理一上就报证书错误——这不是配置错了，是它按设计工作。要看明文，得针对它的校验点写 hook（OkHttp 的 `CertificatePinner`、`TrustManager`、或自研的 native 校验），这部分属于逆向工作，具体脚本取决于目标 App 的实现。
+
+Then two things: install the CA into the system trust store (Android 7+ ignores user CAs; put it in `/system/etc/security/cacerts` as `<hash>.0`, preferably via a module rather than remounting `/system`), and handle certificate pinning — most real apps pin, so a proxy produces a certificate error by design, not by misconfiguration.
+
+### 三样一起跑时的资源账 / Running all three at once
+
+主屏游戏 + 虚拟屏目标 App + Frida + 抓包，这不是白给的：
+
+Main-screen game + target app on the virtual display + Frida + capture is not free:
+
+| 资源 / Resource | 增量 / Extra | 说明 / Note |
+|---|---|---|
+| CPU | 明显 | 游戏本身已吃多核，hook 与解密再叠加 |
+| 内存 / memory | 数百 MB 起 | 游戏 + 目标 App + frida-server + 分析工具 |
+| 发热 / heat | 会很快变烫 | 三份负载同时跑，散热是硬约束 |
+| 电量 / battery | 掉得很快 | 这种用法建议插电 |
+
+**能同时做，但不建议长时间同时做。** 真实用法是：把目标 App 放在虚拟屏跑着（它是静态的，只占内存），你在主屏干自己的事；需要看 hook 输出时切过去看一眼，看完切回来。**不是让 agent 全程满负荷跑，而是让它在你不在的时候慢慢跑。**
+
+**You can do it all at once; you should not do it for hours.** The real pattern: park the target app on the virtual display (it is static, just memory), do your own thing on the main screen, switch over when you want to read hook output. **Not the agent running flat out — the agent running while you are elsewhere.**
+
+### agent 能自动做到什么程度 / How far the agent can automate this
+
+| 能 / Can | 不能 / Cannot |
+|---|---|
+| 拉起目标 App 到指定 display | 替你判断「这个校验该不该 patch」 |
+| 按需起停 frida-server、核对版本 | 在加固壳尚未解开时自动还原可分析代码（那是独立课题） |
+| 挂上预设脚本、收集输出、整理成报告 | 一次没挂上就自己发明新思路 |
+| 抓包、过滤、把可疑域名列出来 | 判断哪个域名是「不该外传的」 |
+| 崩溃后重新拉起、重跑同一套脚本 | 保证每次都能复现（时序类问题本来就不保证） |
+
+**边界在「判断」上，不在「操作」上。** 操作可以自动化，判断不能——它不知道你这次到底想找什么。
+
+**The boundary is judgment, not operation.** Operations automate fine; judgment does not — it does not know what you are actually looking for.
+
+### 一条硬约束 / One hard rule
+
+**`target_display` 由你指定。** agent 不会自己去猜「哪块屏是目标」，也不会在你没让它看的时候读取任何界面。这是实现里的硬约束，不是建议。
+
+**You specify `target_display`.** The agent does not guess which screen is the target, and does not read any UI you have not pointed it at. This is enforced in the implementation, not suggested.
+
+---
 ## 宿主共存设计 / Host coexistence design
 
 双重形态的难点不是「跑起来」，而是「跑起来之后宿主侧还能当普通手机用」。三项工程决策：

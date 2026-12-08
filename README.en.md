@@ -84,9 +84,213 @@ The model gateway started dropping streams. The AI traced the root cause: an ups
 - **Full reverse-engineering loop closed on-device** — unpack → decompile → patch → re-sign → verify
 - **Service orchestration and keep-alive** — multi-process supervision, boot autostart, crash recovery
 - **Cross-session working memory** — today's session remembers last week's decisions and the lessons behind them
+- **Parallel operation on a virtual display** — you scroll videos or play a game on the main screen while the agent orders food on the secondary one; the two never interfere (detailed in the next section)
+- **A virtual display as a debug sandbox** — hooks, traffic capture and analysis run on the secondary screen while the main one stays yours; a crash does not disturb what you were doing
 
 ---
 
+## The virtual display: you watch videos, it orders food
+
+This is the most misunderstood and most valuable capability here. **It is not "the agent takes over your screen to work for you" — it is "a second operator on a second screen".**
+
+### Why two screens do not interfere
+
+A virtual display on Android is an **independent Display instance** with its own composition and its own touch injection channel. Two things matter:
+
+| Stage | Main display | Virtual display |
+|---|---|---|
+| Composition | SurfaceFlinger output to the panel | separate displayId, composed into a buffer, never shown on glass |
+| Touch injection | `input -d 0` | `input -d <displayId>` — events go to that display only |
+| App awareness | normal | the app knows it is on another display; it cannot see the main one |
+
+So while you scroll videos or play a game on the main screen, the agent taps on the secondary one — and **those touch events never enter the main display's input queue**. The app in the foreground does not even know something else is being tapped.
+
+```sh
+# list the current displays and their displayIds
+dumpsys display | grep -E "mDisplayId|DisplayDeviceInfo" | head
+```
+
+### Perception: four tiers, cheap to expensive
+
+The agent does not look at pixels first. It walks four tiers and **never spends more than the tier requires**:
+
+| Tier | Method | Size | Coverage |
+|---|---|---|---|
+| 1 | **UI tree** — `dump_ui` returns text / resource-id / content-desc / bounds, matched by rules | 0 | standard widgets; fastest and most precise |
+| 2 | **OCR** — rapidocr (ONNX build of PaddleOCR), strong on full Chinese lines | ~3.5 MB | custom-drawn UIs, text inside images |
+| 3 | **Icon detection** — OmniParser int8, bounding boxes only, no semantics | on demand | text-free icon buttons |
+| 4 | **Semantic grounding** — Florence-2 int8 | ~262 MB | last resort when 1–3 cannot decide |
+
+**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after, with a 30-second idle watchdog as backstop.
+
+That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
+
+### One food order, step by step
+
+```
+You say: "order the usual braised chicken rice"
+  ↓
+① launch the delivery app on the virtual display (not the main one)
+   am start --display <id> ...
+  ↓
+② screenshot (screencap -d <id>), longest edge scaled to ≤1280
+   original 1264×2800 → 577×1280, scale ≈ 2.19
+  ↓
+③ perceive: dump_ui looks for the search box → hit, use it directly
+  ↓
+④ inject: input -d <id> tap <x*scale> <y*scale>
+  ↓
+⑤ type the dish name → pick the first result → add to cart → checkout
+  ↓
+⑥ stop at the payment page and send you the screenshot
+```
+
+**Keep the irreversible step human.** The agent should not press "pay". It parks the UI there, you switch over, look, and tap it yourself.
+
+### Performance and cost (honest)
+
+| Item | Measured | Note |
+|---|---|---|
+| Per action | 0.5–3 s | screenshot + recognise + inject; fastest when the UI tree hits, slowest with a model |
+| Extra power | clearly higher | two displays composing at once roughly doubles GPU load |
+| Memory | ~3.5 MB resident; +262 MB peak with tier 4 | models unload right after use |
+| Heat | noticeable after ten-plus minutes | the physical cost of dual composition, not a software defect |
+
+**It is not fast.** A full order takes thirty seconds to a minute and a half depending on page complexity and image loading. This suits "I am busy, handle it" — not "get it within three seconds".
+
+### What not to use it for
+
+- **Scenarios that race on seconds** (timed sales, ticket releases) — unfair to the platform, and not something automation should be doing anyway
+- **Millisecond-response gameplay** — same
+- **Payments, transfers, password changes** — irreversible actions do not belong to automation
+- **Strictly risk-controlled finance UIs** — some apps refuse to run on a secondary display at all
+
+### Boundary: it never peeks at your main screen
+
+Two hard rules are baked into the implementation:
+
+1. **`target_display` is injected by the caller and only read by the skill** — no target, no action, no guessing.
+2. **No persistent accessibility service.** The UI tree is dumped once per step and released. Nothing sits in the background watching every screen you visit.
+
+Together that means: **it sees only the screen and app you explicitly point it at.** Chat, banking and photos on the main display are simply not in its viewfinder.
+
+---
+## The virtual display as a debug sandbox
+
+Ordering food is the entry-level example. The real value is this: **debugging an app and using the phone become two separate activities.**
+
+### Why the virtual display is the right place
+
+Ordinary debugging is not hard technically — the problem is **mutual interruption**: watch the target app and you cannot do anything else; the app crashes and your screen flickers; a call arrives mid-hook and the session dies.
+
+Move it to a virtual display and all of it goes away:
+
+| Conflict | Debugging on main | On virtual display |
+|---|---|---|
+| Screen occupancy | the target app fills the screen | output goes to the secondary display; main stays free |
+| Crash impact | main screen flashes, back to launcher | secondary rebuilds; the main one never notices |
+| Your input | cannot touch anything without interfering | scroll videos, play, reply to messages |
+| Touch injection | competes with your input queue | `-d <id>` separate channel, no competition |
+
+**Same reason as the food-ordering section**: a virtual display is an independent Display; input events carry a displayId and travel two queues that never intersect.
+
+### The hook chain
+
+Frida attaches to a **process**, not a screen — so the two are naturally decoupled: the process runs on the virtual display, the hook is driven from wherever you are.
+
+```sh
+# ① start frida-server on the device (version must match the client or attach fails)
+su -c '/data/local/tmp/frida-server -l 127.0.0.1:27042 &'
+
+# ② check versions; align them before going further
+frida --version
+su -c '/data/local/tmp/frida-server --version'
+```
+
+**These tools are usually not pre-installed — check before you script anything:**
+
+```sh
+command -v frida tshark mitmproxy tcpdump    # install or push whatever is missing
+```
+
+- both `frida` and `frida-server` are required, and **the versions must match** (measured here: 17.24.2 / android-arm64)
+- `tshark`: `apt install -y tshark` in the chroot
+- `tcpdump`: normally absent on Android; push an aarch64 static binary to `/data/local/tmp` and `chmod 755`
+- `mitmproxy`: `pipx install mitmproxy` or `apt install mitmproxy` in the chroot
+
+```sh
+# ③ launch the target app on the virtual display (not the main one)
+am start --display <displayId> -n com.target.app/.MainActivity
+
+# ④ once the UI is up, attach by process name
+frida -U -n com.target.app -l /root/hooks/trace.js
+```
+
+**Why attach, not spawn.** `frida -f` spawns the process on the default display, putting you right back on the main screen. Start it with `am start --display` first, then attach by name — that keeps display ownership under control.
+
+**The early-hook window.** With attach there is a gap between process start and your script loading; the earliest init (packers, certificate checks, risk SDKs) may already be done. Catching those requires spawn — which means accepting the main display, or redirecting the default display by other means.
+
+### The capture chain
+
+Two paths; pick by whether you need to watch traffic live:
+
+**Path A · offline pcap analysis** — least invasive; the app's proxy settings are untouched.
+
+```sh
+# tcpdump is normally absent on Android; push a static aarch64 build
+adb push tcpdump-arm64 /data/local/tmp/tcpdump
+adb shell su -c 'chmod 755 /data/local/tmp/tcpdump'
+
+# capture on the device (root required)
+su -c '/data/local/tmp/tcpdump -i any -n -s 0 -w /data/local/tmp/cap.pcap'
+
+# analyse inside the chroot; nothing leaves the phone
+apt install -y tshark
+tshark -r /data/local/tmp/cap.pcap -Y "http.request" -T fields \
+  -e http.host -e http.request.uri | head -50
+```
+
+The pcap lands in `/data/local/tmp`, readable directly from the chroot — no `adb pull` round trip.
+
+**Path B · a proxy inside the chroot for live plaintext**
+
+The chroot **shares the network namespace with Android**, so a proxy listening on 8080 inside the chroot is directly reachable from apps on the device at `127.0.0.1:8080` — no port forwarding.
+
+```sh
+# inside the chroot
+mitmproxy -p 8080 --set confdir=/root/.mitmproxy
+```
+
+Then two things: install the CA into the system trust store (Android 7+ ignores user CAs; put it in `/system/etc/security/cacerts` as `<hash>.0`, preferably via a module rather than remounting `/system`), and handle certificate pinning — most real apps pin, so a proxy produces a certificate error by design, not by misconfiguration.
+
+### Running all three at once
+
+| Resource | Extra | Note |
+|---|---|---|
+| CPU | significant | the game already uses several cores; hooks and decryption stack on top |
+| Memory | hundreds of MB | game + target app + frida-server + analysis tools |
+| Heat | warms quickly | three loads at once; thermals are the hard limit |
+| Battery | drains fast | plug in for this usage |
+
+**You can do it all at once; you should not do it for hours.** The real pattern: park the target app on the virtual display (it is static, just memory), do your own thing on the main screen, switch over when you want to read hook output.
+
+### How far the agent can automate this
+
+| Can | Cannot |
+|---|---|
+| launch the target app on a given display | decide whether a given check should be patched |
+| start/stop frida-server on demand, verify versions | restore analyzable code when a packer is still in place (separate problem) |
+| load preset scripts, collect output, assemble a report | invent a new approach when the first one fails |
+| capture, filter, list suspicious hosts | judge which host "should not be talking" |
+| relaunch after a crash, rerun the same script set | guarantee reproducibility (timing-dependent issues never do) |
+
+**The boundary is judgment, not operation.** Operations automate fine; judgment does not — it does not know what you are actually looking for.
+
+### One hard rule
+
+**You specify `target_display`.** The agent does not guess which screen is the target, and does not read any UI you have not pointed it at. This is enforced in the implementation, not suggested.
+
+---
 ## Host coexistence design
 
 The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:

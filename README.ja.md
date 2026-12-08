@@ -28,7 +28,7 @@
 
 | # | Section | In one line |
 |---|---|---|
-| 5 | [仮想ディスプレイ：出前を頼む](#仮想ディスプレイあなたは動画ai-は副画面で出前を頼む--the-virtual-display-you-watch-videos-it-orders-food) | あなたは動画、AI は副画面で |
+| 5 | [仮想ディスプレイ：あなたは動画、AI は出前](#仮想ディスプレイあなたは動画ai-は副画面で出前を頼む--the-virtual-display-you-watch-videos-it-orders-food) | あなたは動画、AI は副画面で |
 | 6 | [仮想画面をデバッグ用サンドボックスに](#仮想画面をデバッグ用サンドボックスにする--the-virtual-display-as-a-debug-sandbox) | メイン画面を占領しないデバッグ |
 | 7 | [遠隔操作](#遠隔操作スマホは持ち歩ける運用端末--remote-control-the-phone-as-a-pocket-ops-terminal) | ルーター・サーバー・NAS |
 | 8 | [デスクトップ側 agent との協調](#デスクトップ側-agent-との協調--cooperating-with-a-desktop-agent) | ベッドから動かす |
@@ -50,6 +50,7 @@
 |---|---|---|
 | 15 | [FAQ](#faq) | よくある三つの質問 |
 | 16 | [実測の証拠](#実測の証拠--live-evidence) | 本機の実測値 |
+| 17 | [実測動画](#実測動画--a-recorded-run) | 動く証拠：検出環境＋仮想画面の実アプリ |
 | 17 | [リンクと共有について](#リンクと共有について--on-links-and-sharing) | リンクを控えめにする理由 |
 | 18 | [連絡先](#連絡先--contact) | Issues 優先 |
 
@@ -1777,7 +1778,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 ---
 
-### 実測動画 / A recorded run
+## 実測動画 / A recorded run
 
 文章の外に、約 **2 分**の画面録画があります。二つのことを扱っています。
 

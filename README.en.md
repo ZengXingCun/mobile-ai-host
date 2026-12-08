@@ -27,7 +27,7 @@ Organised as **what it is → what you do with it → how to build it → refere
 
 | # | Section | In one line |
 |---|---|---|
-| 5 | [The virtual display: it orders food](#the-virtual-display-you-watch-videos-it-orders-food) | you watch, it works |
+| 5 | [The virtual display: you watch, it works](#the-virtual-display-you-watch-videos-it-orders-food) | you watch, it works |
 | 6 | [The virtual display as a debug sandbox](#the-virtual-display-as-a-debug-sandbox) | hooks and capture off-screen |
 | 7 | [Remote control](#remote-control-the-phone-as-a-pocket-ops-terminal) | router, server, NAS |
 | 8 | [Cooperating with a desktop agent](#cooperating-with-a-desktop-agent) | work from bed |
@@ -49,6 +49,7 @@ Organised as **what it is → what you do with it → how to build it → refere
 |---|---|---|
 | 15 | [FAQ](#faq) | three questions |
 | 16 | [Live evidence](#live-evidence) | live readings |
+| 17 | [A recorded run](#a-recorded-run) | moving evidence: a checker and a real app |
 | 17 | [On links and sharing](#on-links-and-sharing) | why links are sparse |
 | 18 | [Contact](#contact) | Issues first |
 
@@ -1633,7 +1634,7 @@ How to read this:
 
 ---
 
-### A recorded run
+## A recorded run
 
 Beyond the text, there is a roughly **two-minute** screen recording covering two things:
 

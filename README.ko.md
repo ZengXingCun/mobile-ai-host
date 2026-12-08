@@ -28,7 +28,7 @@
 
 | # | Section | In one line |
 |---|---|---|
-| 5 | [가상 디스플레이: 배달](#가상-디스플레이-당신은-영상-ai는-보조-화면에서-배달을-시킵니다--the-virtual-display-you-watch-videos-it-orders-food) | 당신은 영상, AI는 보조 화면에서 |
+| 5 | [가상 디스플레이: 당신은 영상, AI는 배달](#가상-디스플레이-당신은-영상-ai는-보조-화면에서-배달을-시킵니다--the-virtual-display-you-watch-videos-it-orders-food) | 당신은 영상, AI는 보조 화면에서 |
 | 6 | [가상 화면을 디버그 샌드박스로](#가상-화면을-디버그-샌드박스로--the-virtual-display-as-a-debug-sandbox) | 메인 화면을 점유하지 않는 디버깅 |
 | 7 | [원격 제어](#원격-제어-스마트폰이-곧-휴대용-운영-단말--remote-control-the-phone-as-a-pocket-ops-terminal) | 공유기·서버·NAS |
 | 8 | [데스크톱 agent와의 협업](#데스크톱-agent와의-협업--cooperating-with-a-desktop-agent) | 침대에서 돌린다 |
@@ -50,6 +50,7 @@
 |---|---|---|
 | 15 | [FAQ](#faq) | 자주 나오는 세 질문 |
 | 16 | [실측 증거](#실측-증거--live-evidence) | 이 기기의 실측값 |
+| 17 | [실측 영상](#실측-영상--a-recorded-run) | 움직이는 증거: 검출 환경 + 가상 화면 실앱 |
 | 17 | [링크와 공유에 대하여](#링크와-공유에-대하여--on-links-and-sharing) | 링크를 절제하는 이유 |
 | 18 | [연락](#연락--contact) | Issues 우선 |
 
@@ -1777,7 +1778,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 ---
 
-### 실측 영상 / A recorded run
+## 실측 영상 / A recorded run
 
 글 밖에 약 **2분**짜리 화면 녹화가 있습니다. 두 가지를 다룹니다.
 

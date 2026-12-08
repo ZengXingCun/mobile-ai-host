@@ -96,7 +96,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 │  │    DSH Web :3080                               │  │
 │  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
 │  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
-│  │     └── 模型网关 :8790  :7864                  │  │
+│  │     └── 模型网关 :<gw-a> :<gw-b>               │  │
 │  └────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -107,13 +107,13 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 
 ```
                    手机 / Phone
-          ┌────────────────────────┐
-          │  DSH      :3080        │
-          │  模型网关  :8790 / :7864│
-          └───────────┬────────────┘
+          ┌──────────────────────────────┐
+          │ DSH      :3080               │
+          │ 模型网关  :<gw-a> :<gw-b>    │
+          └───────────┬──────────────────┘
                       │
               EasyTier 覆盖网络
-              10.144.144.0/24
+              10.<a>.<b>.0/24
               ◀────────────▶
               双向：谁都能调谁
                       │
@@ -121,7 +121,6 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
    │          │               │          │
  路由器     服务器          桌面 DSH     NAS
  :网关                       :网关      未实测
-                      │
                  （还可继续加节点）
 ```
 
@@ -131,13 +130,15 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 2. **Bidirectional.** The phone can call the router, the server, the desktop; the desktop can call the phone's gateway. Direction depends on the moment, not on a host/client split.
 3. **Models take a different path.** Devices talk over the overlay; model requests go to public APIs.
 
+> **`:<gw-a>`, `:<gw-b>` and `10.<a>.<b>` in the diagram are placeholders.** Ports and subnets are yours to choose in config — anything works as long as both ends agree. They are masked here because real ports and subnets are environment fingerprints: they add no reference value to the reader, and can be matched against.
+
 ### Joining the two
 
 | You want | Which diagram | Components |
 |---|---|---|
 | **Phone works alone** (order food, run scripts) | Diagram 1 | virtual display + DSH + perception |
 | **Phone drives another machine** (ops, dispatch) | Diagram 2, outbound | EasyTier + SSH / agent protocol |
-| **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :8790 / :7864 |
+| **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :<gw-a> / :<gw-b> |
 | **Phone and desktop on one long job** | both | Diagram 1 for judgment, Diagram 2 for compute |
 
 ### Layer responsibilities
@@ -489,7 +490,7 @@ easytier-cli node
 
 | Item | Reading |
 |---|---|
-| virtual IP | `10.144.144.x/24` (default subnet) |
+| virtual IP | `10.<a>.<b>.x/24` (default subnet) |
 | hostname | `Chroot` |
 | peers | 8+ |
 | listeners | `tcp/udp 11010`, `wg 11011` |
@@ -527,13 +528,13 @@ Each alias in `~/.ssh/config` pins to the virtual address:
 
 ```
 Host <router-alias>
-    HostName 10.144.144.<n>
+    HostName 10.<a>.<b>.<n>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
     ServerAliveInterval 30
 
 Host <server-alias>
-    HostName 10.144.144.<m>
+    HostName 10.<a>.<b>.<m>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
 ```
@@ -597,20 +598,20 @@ And the reverse: a gateway on the router runs 24/7 at low power, which makes it 
 
 ```
 LISTEN  127.0.0.1:3080   ← DSH console, loopback only
-LISTEN  0.0.0.0:7864     ← gateway A, all IPv4 interfaces
-LISTEN  *:8790           ← gateway B, all interfaces (incl. IPv6)
+LISTEN  0.0.0.0:<gw-b>   ← gateway A, all IPv4 interfaces
+LISTEN  *:<gw-a>         ← gateway B, all interfaces (incl. IPv6)
 ```
 
 ```sh
 # no key and a wrong key are both rejected
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 # → 401
 ```
 
 **Three things to keep straight**
 
 1. **The console (3080) on loopback only — correct.** It can drive the entire agent; it has no business being on the mesh.
-2. **The gateways (8790 / 7864) on all interfaces — intentional.** Being called by other devices is their purpose.
+2. **The gateways (<gw-a> / <gw-b>) on all interfaces — intentional.** Being called by other devices is their purpose.
 3. **But "all interfaces" also means any network that can reach the machine can try.** So authentication is not optional.
 
 #### Four things required for cross-device calls
@@ -619,7 +620,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
 |---|---|---|
 | 1 | **Enable API key checks** (turn off "no-key mode") | all-interface listening + no auth = anyone spends your quota |
 | 2 | **Confirm it is not reachable from the public internet** | nothing outside the virtual subnet should reach it |
-| 3 | **Clients use the virtual address**, e.g. `http://10.144.144.<n>:8790/v1` | fixed address, no config change when the network moves |
+| 3 | **Clients use the virtual address**, e.g. `http://10.<a>.<b>.<n>:<gw-a>/v1` | fixed address, no config change when the network moves |
 | 4 | **One key per caller** | attribution when something goes wrong, and per-caller revocation |
 
 #### A concrete division of labour

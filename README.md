@@ -109,7 +109,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 │  │    DSH Web :3080                               │  │
 │  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
 │  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
-│  │     └── 模型网关 :8790  :7864                  │  │
+│  │     └── 模型网关 :<gw-a> :<gw-b>               │  │
 │  └────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -122,13 +122,13 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 
 ```
                    手机 / Phone
-          ┌────────────────────────┐
-          │  DSH      :3080        │
-          │  模型网关  :8790 / :7864│
-          └───────────┬────────────┘
+          ┌──────────────────────────────┐
+          │ DSH      :3080               │
+          │ 模型网关  :<gw-a> :<gw-b>    │
+          └───────────┬──────────────────┘
                       │
               EasyTier 覆盖网络
-              10.144.144.0/24
+              10.<a>.<b>.0/24
               ◀────────────▶
               双向：谁都能调谁
                       │
@@ -136,7 +136,6 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
    │          │               │          │
  路由器     服务器          桌面 DSH     NAS
  :网关                       :网关      未实测
-                      │
                  （还可继续加节点）
 ```
 
@@ -148,6 +147,8 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 2. **双向。** 手机能调路由器、服务器、桌面；桌面也能调手机的模型网关。方向取决于那一刻谁需要什么，没有「主机 / 从机」之分。
 3. **模型走另一条路。** 设备之间走覆盖网络，模型请求各自走公网 API，两条路互不干扰。
 
+> **图里的 `:<gw-a>` `:<gw-b>` `10.<a>.<b>` 是占位符。** 端口和网段都由你在配置里自己定，写什么都可以，只要两端一致。本文一律打码——真实端口和网段是环境指纹，写出来既没有参考价值，又可能被拿去比对。
+
 1. **Drawn from the phone's viewpoint; the real topology is a mesh.** Any two nodes reach each other directly — the star is only for readability.
 2. **Bidirectional.** The phone can call the router, the server, the desktop; the desktop can call the phone's gateway. Direction depends on the moment, not on a host/client split.
 3. **Models take a different path.** Devices talk over the overlay; model requests go to public APIs.
@@ -158,12 +159,12 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 |---|---|---|
 | 手机自己干活（点外卖、跑脚本） | 图一 | 虚拟屏 + DSH + 感知栈 |
 | 手机调别的机器（运维、下发任务） | 图二，往外出 | EasyTier + SSH / agent 协议 |
-| 别的机器用手机的模型额度 | 图二，往里进 | EasyTier + 网关 :8790 / :7864 |
+| 别的机器用手机的模型额度 | 图二，往里进 | EasyTier + 网关 :<gw-a> / :<gw-b> |
 | 手机 + 桌面一起跑一个长任务 | 两张都要 | 图一提供判断与确认，图二提供算力 |
 
 | **Phone works alone** (order food, run scripts) | Diagram 1 | virtual display + DSH + perception |
 | **Phone drives another machine** (ops, dispatch) | Diagram 2, outbound | EasyTier + SSH / agent protocol |
-| **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :8790 / :7864 |
+| **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :<gw-a> / :<gw-b> |
 | **Phone and desktop on one long job** | both | Diagram 1 for judgment, Diagram 2 for compute |
 
 ### 分层职责 / Layer responsibilities
@@ -640,7 +641,7 @@ easytier-cli node
 
 | 项 / Item | 读数 / Reading |
 |---|---|
-| 虚拟地址 / virtual IP | `10.144.144.x/24`（默认网段 / default subnet） |
+| 虚拟地址 / virtual IP | `10.<a>.<b>.x/24`（默认网段 / default subnet） |
 | 主机名 / hostname | `Chroot` |
 | 对端数量 / peers | 8+ |
 | 监听 / listeners | `tcp/udp 11010`、`wg 11011` |
@@ -688,13 +689,13 @@ Each alias in `~/.ssh/config` pins to the virtual address:
 
 ```
 Host <router-alias>
-    HostName 10.144.144.<n>
+    HostName 10.<a>.<b>.<n>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
     ServerAliveInterval 30
 
 Host <server-alias>
-    HostName 10.144.144.<m>
+    HostName 10.<a>.<b>.<m>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
 ```
@@ -793,24 +794,24 @@ And the reverse: a gateway on the router runs 24/7 at low power, which makes it 
 
 ```
 LISTEN  127.0.0.1:3080   ← DSH 控制台，只绑回环
-LISTEN  0.0.0.0:7864     ← 网关 A，监听全部 IPv4 接口
-LISTEN  *:8790           ← 网关 B，监听全部接口（含 IPv6）
+LISTEN  0.0.0.0:<gw-b>   ← 网关 A，监听全部 IPv4 接口
+LISTEN  *:<gw-a>         ← 网关 B，监听全部接口（含 IPv6）
 ```
 
 ```sh
 # 无 Key 与错误 Key 都会被拒
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 # → 401
 ```
 
 **三件事要分清 / Three things to keep straight**
 
 1. **DSH 控制台（3080）只绑回环，这是对的。** 它是「能驱动整个 agent」的接口，不该出现在网里。
-2. **模型网关（8790 / 7864）监听全部接口，这是有意的。** 它的用途就是被别的设备调用。
+2. **模型网关（<gw-a> / <gw-b>）监听全部接口，这是有意的。** 它的用途就是被别的设备调用。
 3. **但「监听全部接口」也意味着——任何能到达这台机器的网络都能试。** 所以鉴权不是可选项。
 
 1. **The console (3080) on loopback only — correct.** It can drive the entire agent; it has no business being on the mesh.
-2. **The gateways (8790 / 7864) on all interfaces — intentional.** Being called by other devices is their purpose.
+2. **The gateways (<gw-a> / <gw-b>) on all interfaces — intentional.** Being called by other devices is their purpose.
 3. **But "all interfaces" also means any network that can reach the machine can try.** So authentication is not optional.
 
 #### 跨设备调用必须做的四件事 / Four things required for cross-device calls
@@ -819,12 +820,12 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
 |---|---|---|
 | 1 | **打开 API Key 校验**（关掉「无 Key 调用」） | 监听全网卡 + 无鉴权 = 谁都能用你的额度 |
 | 2 | **确认没有暴露到公网** | 虚拟网段之外不该可达；有公网地址就要有防火墙 |
-| 3 | **客户端填虚拟地址**，如 `http://10.144.144.<n>:8790/v1` | 地址固定，换网络不用改配置 |
+| 3 | **客户端填虚拟地址**，如 `http://10.<a>.<b>.<n>:<gw-a>/v1` | 地址固定，换网络不用改配置 |
 | 4 | **每个调用方单独一把 Key** | 出事能定位到人，也方便单独吊销 |
 
 | 1 | **Enable API key checks** (turn off "no-key mode") | all-interface listening + no auth = anyone spends your quota |
 | 2 | **Confirm it is not reachable from the public internet** | nothing outside the virtual subnet should reach it |
-| 3 | **Clients use the virtual address**, e.g. `http://10.144.144.<n>:8790/v1` | fixed address, no config change when the network moves |
+| 3 | **Clients use the virtual address**, e.g. `http://10.<a>.<b>.<n>:<gw-a>/v1` | fixed address, no config change when the network moves |
 | 4 | **One key per caller** | attribution when something goes wrong, and per-caller revocation |
 
 #### 一个具体的分工场景 / A concrete division of labour

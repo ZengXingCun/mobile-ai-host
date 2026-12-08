@@ -105,7 +105,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 │  │    DSH Web :3080                               │  │
 │  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
 │  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
-│  │     └── 模型网关 :8790  :7864                  │  │
+│  │     └── 模型网关 :<gw-a> :<gw-b>               │  │
 │  └────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -118,13 +118,13 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 
 ```
                    手机 / Phone
-          ┌────────────────────────┐
-          │  DSH      :3080        │
-          │  模型网关  :8790 / :7864│
-          └───────────┬────────────┘
+          ┌──────────────────────────────┐
+          │ DSH      :3080               │
+          │ 模型网关  :<gw-a> :<gw-b>    │
+          └───────────┬──────────────────┘
                       │
               EasyTier 覆盖网络
-              10.144.144.0/24
+              10.<a>.<b>.0/24
               ◀────────────▶
               双向：谁都能调谁
                       │
@@ -132,7 +132,6 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
    │          │               │          │
  路由器     服务器          桌面 DSH     NAS
  :网关                       :网关      未实测
-                      │
                  （还可继续加节点）
 ```
 
@@ -144,6 +143,8 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 2. **双方向。** スマホはルーター・サーバー・デスクトップを呼べ、デスクトップはスマホのゲートウェイを呼べます。方向はその瞬間に誰が何を必要とするかで決まり、「ホスト／クライアント」の区別はありません。
 3. **モデルは別の道。** 機器間はオーバーレイ、モデル要求は各自が公衆 API へ。二つの道は混ざりません。
 
+> **図中の `:<gw-a>` `:<gw-b>` `10.<a>.<b>` はプレースホルダです。** ポートもセグメントも設定で自分が決めるもので、両端が一致していれば何でも構いません。本稿では伏せています——実際のポートとセグメントは環境の指紋であり、書いても読者に参考価値がなく、照合に使われうるからです。
+
 1. **Drawn from the phone's viewpoint; the real topology is a mesh.**
 2. **Bidirectional.** Direction depends on the moment, not on a host/client split.
 3. **Models take a different path.**
@@ -154,7 +155,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 |---|---|---|
 | スマホ単体で働く（出前、スクリプト） | 図一 | 仮想画面 + DSH + 知覚スタック |
 | スマホが他の機器を動かす（運用、投入） | 図二・外向き | EasyTier + SSH / agent プロトコル |
-| 他の機器がスマホのモデル枠を使う | 図二・内向き | EasyTier + ゲートウェイ :8790 / :7864 |
+| 他の機器がスマホのモデル枠を使う | 図二・内向き | EasyTier + ゲートウェイ :<gw-a> / :<gw-b> |
 | スマホとデスクトップで一つの長い作業 | 両方 | 図一が判断、図二が演算 |
 
 ### 層の責務 / Layer responsibilities
@@ -600,7 +601,7 @@ easytier-cli node
 
 | 項目 / Item | 値 / Reading |
 |---|---|
-| 仮想アドレス / virtual IP | `10.144.144.x/24`（既定サブネット） |
+| 仮想アドレス / virtual IP | `10.<a>.<b>.x/24`（既定サブネット） |
 | ホスト名 / hostname | `Chroot` |
 | 対端数 / peers | 8+ |
 | 待受 / listeners | `tcp/udp 11010`、`wg 11011` |
@@ -644,13 +645,13 @@ ssh <server-alias>
 
 ```
 Host <router-alias>
-    HostName 10.144.144.<n>
+    HostName 10.<a>.<b>.<n>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
     ServerAliveInterval 30
 
 Host <server-alias>
-    HostName 10.144.144.<m>
+    HostName 10.<a>.<b>.<m>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
 ```
@@ -731,20 +732,20 @@ The previous sections were all about the phone calling others. The reverse holds
 
 ```
 LISTEN  127.0.0.1:3080   ← DSH コンソール、ループバックのみ
-LISTEN  0.0.0.0:7864     ← ゲートウェイ A、全 IPv4 インタフェース
-LISTEN  *:8790           ← ゲートウェイ B、全インタフェース（IPv6 含む）
+LISTEN  0.0.0.0:<gw-b>   ← ゲートウェイ A、全 IPv4 インタフェース
+LISTEN  *:<gw-a>         ← ゲートウェイ B、全インタフェース（IPv6 含む）
 ```
 
 ```sh
 # 鍵なし・誤った鍵はどちらも拒否される
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 # → 401
 ```
 
 **区別すべき三点 / Three things to keep straight**
 
 1. **コンソール（3080）はループバックのみ——これは正しい。** agent 全体を動かせるインタフェースなので、網に出すべきではありません。
-2. **ゲートウェイ（8790 / 7864）が全インタフェースを待つのは意図的。** 他の機器から呼ばれるのが用途です。
+2. **ゲートウェイ（<gw-a> / <gw-b>）が全インタフェースを待つのは意図的。** 他の機器から呼ばれるのが用途です。
 3. **ただし「全インタフェース」は、この機械に到達できる網ならどこからでも試せるということ。** だから認証は任意ではありません。
 
 #### 機器をまたぐ呼び出しに必要な四つ / Four things required
@@ -753,7 +754,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
 |---|---|---|
 | 1 | **API Key 検証を有効にする**（「鍵なし呼び出し」を切る） | 全インタフェース + 無認証 = 誰でもあなたの枠を使える |
 | 2 | **公衆網から届かないことを確認** | 仮想セグメントの外から到達できてはいけない |
-| 3 | **クライアントは仮想アドレスを指定**、例 `http://10.144.144.<n>:8790/v1` | アドレス固定、網が変わっても設定不要 |
+| 3 | **クライアントは仮想アドレスを指定**、例 `http://10.<a>.<b>.<n>:<gw-a>/v1` | アドレス固定、網が変わっても設定不要 |
 | 4 | **呼び出し元ごとに別の鍵** | 問題時に特定でき、個別に失効できる |
 
 #### 具体的な分担 / A concrete division of labour

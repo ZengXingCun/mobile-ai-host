@@ -105,7 +105,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 │  │    DSH Web :3080                               │  │
 │  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
 │  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
-│  │     └── 模型网关 :8790  :7864                  │  │
+│  │     └── 模型网关 :<gw-a> :<gw-b>               │  │
 │  └────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -118,13 +118,13 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 
 ```
                    手机 / Phone
-          ┌────────────────────────┐
-          │  DSH      :3080        │
-          │  模型网关  :8790 / :7864│
-          └───────────┬────────────┘
+          ┌──────────────────────────────┐
+          │ DSH      :3080               │
+          │ 模型网关  :<gw-a> :<gw-b>    │
+          └───────────┬──────────────────┘
                       │
               EasyTier 覆盖网络
-              10.144.144.0/24
+              10.<a>.<b>.0/24
               ◀────────────▶
               双向：谁都能调谁
                       │
@@ -132,7 +132,6 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
    │          │               │          │
  路由器     服务器          桌面 DSH     NAS
  :网关                       :网关      未实测
-                      │
                  （还可继续加节点）
 ```
 
@@ -144,6 +143,8 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 2. **양방향.** 폰은 공유기·서버·데스크톱을 부르고, 데스크톱은 폰의 게이트웨이를 부릅니다. 방향은 그 순간 누가 무엇을 필요로 하는지로 정해지고, "호스트/클라이언트" 구분은 없습니다.
 3. **모델은 다른 길.** 기기 간은 오버레이, 모델 요청은 각자 공인 API로. 두 길은 섞이지 않습니다.
 
+> **그림의 `:<gw-a>`, `:<gw-b>`, `10.<a>.<b>` 는 자리표시자입니다.** 포트와 세그먼트는 설정에서 직접 정하는 것이며, 양쪽이 일치하면 무엇이든 됩니다. 본문에서 가린 이유는 실제 포트와 세그먼트가 환경 지문이기 때문입니다 — 독자에게 참고 가치가 없고, 대조에 쓰일 수 있습니다.
+
 1. **The real topology is a mesh.** The star is only for readability.
 2. **Bidirectional.** Direction depends on the moment.
 3. **Models take a different path.**
@@ -154,7 +155,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 |---|---|---|
 | 폰 단독 작업(배달, 스크립트) | 그림 1 | 가상 화면 + DSH + 인지 스택 |
 | 폰이 다른 기기를 구동(운영, 투입) | 그림 2·바깥 | EasyTier + SSH / agent 프로토콜 |
-| 다른 기기가 폰의 모델 할당량 사용 | 그림 2·안쪽 | EasyTier + 게이트웨이 :8790 / :7864 |
+| 다른 기기가 폰의 모델 할당량 사용 | 그림 2·안쪽 | EasyTier + 게이트웨이 :<gw-a> / :<gw-b> |
 | 폰과 데스크톱이 하나의 긴 작업 | 둘 다 | 그림 1이 판단, 그림 2가 연산 |
 
 ### 계층별 역할 / Layer responsibilities
@@ -600,7 +601,7 @@ easytier-cli node
 
 | 항목 / Item | 값 / Reading |
 |---|---|
-| 가상 주소 / virtual IP | `10.144.144.x/24` (기본 서브넷) |
+| 가상 주소 / virtual IP | `10.<a>.<b>.x/24` (기본 서브넷) |
 | 호스트명 / hostname | `Chroot` |
 | 피어 수 / peers | 8+ |
 | 대기 / listeners | `tcp/udp 11010`, `wg 11011` |
@@ -644,13 +645,13 @@ ssh <server-alias>
 
 ```
 Host <router-alias>
-    HostName 10.144.144.<n>
+    HostName 10.<a>.<b>.<n>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
     ServerAliveInterval 30
 
 Host <server-alias>
-    HostName 10.144.144.<m>
+    HostName 10.<a>.<b>.<m>
     User <user>
     IdentityFile ~/.ssh/id_ed25519
 ```
@@ -730,20 +731,20 @@ The previous sections were all about the phone calling others. The reverse holds
 
 ```
 LISTEN  127.0.0.1:3080   ← DSH 콘솔, 루프백만
-LISTEN  0.0.0.0:7864     ← 게이트웨이 A, 전체 IPv4 인터페이스
-LISTEN  *:8790           ← 게이트웨이 B, 전체 인터페이스(IPv6 포함)
+LISTEN  0.0.0.0:<gw-b>   ← 게이트웨이 A, 전체 IPv4 인터페이스
+LISTEN  *:<gw-a>         ← 게이트웨이 B, 전체 인터페이스(IPv6 포함)
 ```
 
 ```sh
 # 키 없음과 잘못된 키 모두 거부됨
-curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 # → 401
 ```
 
 **구분해야 할 세 가지 / Three things to keep straight**
 
 1. **콘솔(3080)은 루프백만 — 이것이 맞습니다.** agent 전체를 구동할 수 있는 인터페이스이므로 망에 나가면 안 됩니다.
-2. **게이트웨이(8790 / 7864)가 전체 인터페이스를 여는 것은 의도적입니다.** 다른 기기에서 불리는 것이 용도입니다.
+2. **게이트웨이(<gw-a> / <gw-b>)가 전체 인터페이스를 여는 것은 의도적입니다.** 다른 기기에서 불리는 것이 용도입니다.
 3. **다만 "전체 인터페이스"는 이 기계에 닿을 수 있는 망이면 어디서든 시도할 수 있다는 뜻입니다.** 그래서 인증은 선택이 아닙니다.
 
 #### 기기 간 호출에 필요한 네 가지 / Four things required
@@ -752,7 +753,7 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
 |---|---|---|
 | 1 | **API Key 검증 켜기**("키 없는 호출" 끄기) | 전체 인터페이스 + 무인증 = 누구나 당신의 할당량을 씀 |
 | 2 | **공인망에서 닿지 않는지 확인** | 가상 세그먼트 밖에서 도달할 수 없어야 함 |
-| 3 | **클라이언트는 가상 주소 지정**, 예 `http://10.144.144.<n>:8790/v1` | 주소 고정, 망이 바뀌어도 설정 불필요 |
+| 3 | **클라이언트는 가상 주소 지정**, 예 `http://10.<a>.<b>.<n>:<gw-a>/v1` | 주소 고정, 망이 바뀌어도 설정 불필요 |
 | 4 | **호출자마다 별도 키** | 문제 시 특정 가능, 개별 폐기 가능 |
 
 #### 구체적인 분업 / A concrete division of labour

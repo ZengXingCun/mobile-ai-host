@@ -11,8 +11,6 @@
 
 Этот репозиторий документирует архитектуру и критерии данной самодельной конфигурации. Только документация, исполняемых инструментов нет.
 
-This repository documents the architecture and criteria of this self-built setup — documentation only, no executable tools.
-
 ---
 
 ## Содержание / Contents
@@ -61,8 +59,6 @@ This repository documents the architecture and criteria of this self-built setup
 
 Не маркетинговые ярлыки, а четыре проверяемых критерия.
 
-Ignore the marketing labels. Four verifiable criteria:
-
 | № | Критерий / Criterion | Смысл / Meaning |
 |---|---|---|
 | 1 | **Системные полномочия / System-level agency** | AI действует через root-оболочку — файлы, процессы, службы, — а не имитацией нажатий по интерфейсу / The AI acts through a root shell — files, processes, services — not by simulating taps on a UI |
@@ -72,40 +68,36 @@ Ignore the marketing labels. Four verifiable criteria:
 
 Устройство, описанное здесь, проходит все четыре.
 
-The phone documented here passes all four.
-
 ---
 
 ## Архитектура / Architecture
 
 Две схемы, по порядку: **что внутри одного телефона, затем как соединяются несколько машин.**
 
-Two diagrams, read in order: **what is inside one phone, then how several machines connect.**
-
 ### Схема 1 · одно устройство / Diagram 1 · one phone
 
 ```
-                    你 / You
-        主屏 · 快捷磁贴 · 状态胶囊
-                     │
-                     ▼
+                           Вы                           
+            главный экран · плитка · капсула            
+                           │                            
+                           ▼                            
 ┌──────────────────────────────────────────────────────┐
 │  Android (rooted)                                    │
 │                                                      │
-│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App     │
-│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口         │
-│  service.d + 看门狗     ← chroot 与服务的存活        │
+│  Виртуальный экран  ← ИИ управляет приложениями      │
+│  Плитка / капсула  ← вход в консоль                  │
+│  service.d + watchdog  ← держит chroot живым         │
 │                                                      │
 │  ┌────────────────────────────────────────────────┐  │
 │  │  Ubuntu chroot (ARM64)                         │  │
 │  │                                                │  │
-│  │    感知 Perception                             │  │
-│  │     控件树 → OCR → 视觉模型                    │  │
+│  │    Восприятие                                  │  │
+│  │     дерево UI → OCR → модель зрения            │  │
 │  │                                                │  │
 │  │    DSH Web :3080                               │  │
-│  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
-│  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
-│  │     └── 模型网关 :<gw-a> :<gw-b>               │  │
+│  │     ├── Память  runtime / docs / long-term     │  │
+│  │     ├── Инструменты  Ghidra·jadx·frida         │  │
+│  │     └── Шлюз моделей :<gw-a> :<gw-b>           │  │
 │  └────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -117,22 +109,21 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 ### Схема 2 · несколько машин / Diagram 2 · several machines
 
 ```
-                   手机 / Phone
-          ┌──────────────────────────────┐
-          │ DSH      :3080               │
-          │ 模型网关  :<gw-a> :<gw-b>    │
-          └───────────┬──────────────────┘
-                      │
-              EasyTier 覆盖网络
-              10.<a>.<b>.0/24
-              ◀────────────▶
-              双向：谁都能调谁
-                      │
-   ┌──────────┬───────┴───────┬──────────┐
-   │          │               │          │
- 路由器     服务器          桌面 DSH     NAS
- :网关                       :网关      未实测
-                 （还可继续加节点）
+                 Телефон                  
+        ┌────────────────────────────────┐
+        │ DSH      :3080                 │
+        │ Шлюз моделей :<gw-a> :<gw-b>   │
+        └────────────┬───────────────────┘
+                     │
+             Оверлей EasyTier             
+             10.<a>.<b>.0/24              
+   в обе стороны: любой вызывает любого   
+                     │
+   ┌─────────┬─────────┬──────────┬──────┐
+   │         │         │          │      │
+     Роутер    Сервер   Десктоп DSH  NAS
+      :шлюз                :шлюз  не тест.
+          (узлы можно добавить)           
 ```
 
 **Эта схема отвечает на «как эти машины взаимодействуют».** Три момента:
@@ -144,10 +135,6 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 3. **Модели идут другой дорогой.** Устройства — по оверлею, запросы к моделям — в публичные API.
 
 > **`:<gw-a>`, `:<gw-b>` и `10.<a>.<b>` на схеме — заполнители.** Порты и подсеть вы задаёте в конфиге сами; подойдёт любое значение, если оба конца совпадают. Здесь они скрыты, потому что реальные порты и подсети — отпечаток окружения: читателю они ничего не дают, а сопоставить их можно.
-
-1. **The real topology is a mesh.** The star is only for readability.
-2. **Bidirectional.** Direction depends on the moment.
-3. **Models take a different path.**
 
 ### Как связать две схемы / Joining the two
 
@@ -196,8 +183,6 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 
 Шлюз моделей начал обрывать потоки. AI проследил причину: код ошибки SSE от источника не отображался в категорию «мягкого ограничения скорости», из-за чего логика повторов никогда не переключала источник данных. Нашёл строку, написал патч, пересобрал, проверил. Без участия человека.
 
-The model gateway started dropping streams. The AI traced the root cause: an upstream SSE error code was not mapped to the "soft rate limit" category, so the retry logic never rotated data sources. It located the source line, wrote a patch, rebuilt, and verified. No human in the loop.
-
 ---
 
 ### Почему оверлей, а не проброс портов / Why an overlay, not port forwarding
@@ -231,13 +216,9 @@ The model gateway started dropping streams. The AI traced the root cause: an ups
 
 Самая непонятая и самая ценная возможность этой конфигурации. **Это не «агент отобрал у вас экран и работает вместо вас», а «на втором экране есть второй оператор».**
 
-This is the most misunderstood and most valuable capability here. **It is not "the agent takes over your screen" — it is "a second operator on a second screen".**
-
 ### Почему два экрана не мешают друг другу / Why two screens do not interfere
 
 Виртуальный дисплей в Android — это **независимый экземпляр Display** с собственной композицией и собственным каналом инъекции касаний. Важны две вещи:
-
-A virtual display on Android is an **independent Display instance** with its own composition and its own touch injection channel.
 
 | Этап / Stage | Основной экран / Main | Виртуальный / Virtual |
 |---|---|---|
@@ -246,8 +227,6 @@ A virtual display on Android is an **independent Display instance** with its own
 | Осведомлённость приложения | обычная | приложение знает, что оно на другом экране; основной ему не виден |
 
 То есть пока вы листаете видео или играете на основном экране, агент нажимает на втором — и **эти события не попадают в очередь ввода основного экрана**. Приложение на переднем плане даже не знает, что кто-то что-то нажимает.
-
-So while you scroll videos or play a game on the main screen, the agent taps on the secondary one — and **those touch events never enter the main display's input queue.**
 
 ```sh
 # посмотреть текущие дисплеи и их displayId
@@ -271,19 +250,13 @@ dumpsys display | grep -E "mDisplayId|DisplayDeviceInfo" | head
 
 Именно поэтому это работает на телефоне: **большую часть времени модель не работает — читается дерево.**
 
-That is why this runs on a phone at all: **most of the time it is not running a model, just reading the UI tree.**
-
 ### Жизненный цикл модели: почему ничего не остаётся в памяти / Model lifecycle: why nothing stays resident
 
 В предыдущем абзаце сказано, что уровень 4 по умолчанию не загружается. **Именно этот факт и есть настоящая причина, по которой всё это работает на телефоне** — он заслуживает отдельного объяснения.
 
-The previous paragraph says tier 4 is not loaded by default. **That single fact is why this works on a phone at all.**
-
 #### Четыре шлюза перед загрузкой / Four gates before loading
 
 Модель — не то, что «включил и пользуешься». Перед каждой загрузкой выполняются проверки по порядку; любой отказ возвращает `model_unavailable` и **уходим на путь правил и OCR**, не блокируя задачу:
-
-A model is not something you just "switch on". Four checks run in order; any failure returns `model_unavailable` and **falls back to rule/OCR**.
 
 | Шлюз / Gate | Проверка / Check | При отказе / On failure |
 |---|---|---|
@@ -293,8 +266,6 @@ A model is not something you just "switch on". Four checks run in order; any fai
 | 4 | каталог модели только для чтения | отказ, защита от изменений в рантайме |
 
 Третий шлюз важнее всех: **не хватает памяти — отказ, а не загрузка с последующим убийством.** Второе случайно убивает процессы на вашем основном экране; первое — просто деградированный ответ.
-
-The third gate is the important one: **insufficient memory means refuse, not load-and-get-killed.**
 
 #### Выгрузка в шесть шагов, ни один нельзя пропустить / Six unload steps, none skippable
 
@@ -327,15 +298,11 @@ The third gate is the important one: **insufficient memory means refuse, not loa
 
 Если выгрузка была пропущена, навык сам поднимает дочерний процесс Python, который **принудительно выгружает после 30 секунд простоя**:
 
-If an unload is missed, the skill itself starts a Python child process that **force-unloads after 30 seconds idle**:
-
 ```bash
 $SK/scripts/runner.py watchdog --idle-timeout 30   # запускается при load, завершается после unload
 ```
 
 Он не полагается на системный low-memory killer (LMK) и не рассчитывает, что пользователь вручную вычистит фоновые приложения: **вернуть память по простою — часть контракта, а не оптимизация.**
-
-It does not rely on the system low-memory killer, and does not expect the user to clear background apps.
 
 **Имена нельзя путать — иначе будете отлаживать не то:**
 
@@ -348,17 +315,11 @@ It does not rely on the system low-memory killer, and does not expect the user t
 
 Они **никогда не вызывают и не изменяют друг друга**. Навык не трогает системный watchdog, а системный watchdog не знает о существовании навыка. Смешаете их — откроете не тот лог при разборе проблем с памятью.
 
-They **never call or modify each other**.
-
 #### Работает и без модели вообще / It still works with no model at all
 
 Самое упускаемое свойство: **модель не установлена, не загружена или не загрузилась — навык полностью работоспособен.** Он откатывается на правила и OCR, задача выполняется, могут быть пропущены лишь необычные кнопки-иконки.
 
-The most overlooked property: **model absent, not loaded, or failed to load — the skill still works fully.**
-
 То есть установка модели — **усиление, а не предварительное условие**. Отсюда и сказанное ранее «уровни 1–3 покрывают 90%»: стоят ли оставшиеся 10% 262 МБ? Для большинства ответ — нет; это и есть вид конфигурации по умолчанию.
-
-So installing a model is an **enhancement, not a prerequisite**.
 
 ### Один заказ еды, шаг за шагом / One food order, step by step
 
@@ -408,34 +369,21 @@ So installing a model is an **enhancement, not a prerequisite**.
 
 В реализацию вшиты два жёстких правила:
 
-Two hard rules are baked into the implementation:
-
 1. **`target_display` задаёт вызывающая сторона, навык только читает.** Нет цели — нет действия, никаких догадок.
 2. **Никакой постоянной службы доступности.** Дерево снимается один раз на шаг и сразу освобождается. Ничего не висит в фоне и не следит за каждым вашим экраном.
 
-1. **`target_display` is injected by the caller and only read by the skill.**
-2. **No persistent accessibility service.** The UI tree is dumped once per step and released.
-
 Вместе это значит: **он видит только тот экран и то приложение, на которое вы явно указали.** Чат, банк и фотографии на основном экране просто не попадают в его поле зрения.
-
-Together: **it sees only the screen and app you explicitly point it at.**
 
 ---
 ## Виртуальный дисплей как песочница для отладки / The virtual display as a debug sandbox
 
 Заказ еды — это начальный пример. Настоящая ценность вот в чём: **отладка приложения и использование телефона становятся двумя разными занятиями.**
 
-Ordering food is the entry-level example. The real value: **debugging an app and using the phone become two separate activities.**
-
 ### Почему именно виртуальный дисплей / Why the virtual display is the right place
 
 Сложность обычной отладки не в технике, а во **взаимных прерываниях**: смотришь на целевое приложение — не можешь заниматься ничем другим; приложение падает — экран мигает; звонок посреди hook — сессия мертва.
 
-Ordinary debugging is not hard technically — the problem is **mutual interruption**.
-
 Перенесите это на виртуальный дисплей — и конфликты исчезают:
-
-Move it to a virtual display and all of it goes away:
 
 | Конфликт / Conflict | Основной экран / Main | Виртуальный / Virtual |
 |---|---|---|
@@ -451,8 +399,6 @@ Move it to a virtual display and all of it goes away:
 ### Цепочка hook / The hook chain
 
 Frida цепляется к **процессу**, а не к экрану — поэтому эти две вещи естественно разделены: процесс живёт на втором экране, hook ставится с той стороны, где вы находитесь.
-
-Frida attaches to a **process**, not a screen — so the two are naturally decoupled.
 
 ```sh
 # ① запустить frida-server на устройстве (версия должна совпадать с клиентом)
@@ -496,8 +442,6 @@ frida -U -n com.target.app -l /root/hooks/trace.js
 
 Два пути; выбор зависит от того, нужен ли вам живой просмотр:
 
-Two paths; pick by whether you need to watch traffic live:
-
 **Путь A · офлайн-анализ pcap** — наименее инвазивный, настройки прокси приложения не трогаются.
 
 **Path A · offline pcap analysis** — least invasive.
@@ -518,13 +462,9 @@ tshark -r /data/local/tmp/cap.pcap -Y "http.request" -T fields \
 
 pcap ложится в `/data/local/tmp` и читается прямо из chroot — без `adb pull` туда-обратно.
 
-The pcap lands in `/data/local/tmp`, readable directly from the chroot.
-
 **Путь B · прокси внутри chroot для живого просмотра**
 
 chroot **разделяет сетевое пространство имён с Android**, поэтому прокси на 8080 внутри chroot напрямую доступен приложениям устройства по `127.0.0.1:8080` — проброс портов не нужен.
-
-The chroot **shares the network namespace with Android**.
 
 ```sh
 # внутри chroot
@@ -532,8 +472,6 @@ mitmproxy -p 8080 --set confdir=/root/.mitmproxy
 ```
 
 Дальше два момента: **установить CA в системное хранилище доверия** (начиная с Android 7 пользовательские сертификаты не принимаются; кладите в `/system/etc/security/cacerts` как `<hash>.0`, лучше через модуль, а не через remount `/system`), и **разобраться с закреплением сертификата (pinning)** — почти все серьёзные приложения его делают, поэтому ошибка сертификата при включённом прокси — это работа по проекту, а не ошибка настройки. Чтобы видеть открытый текст, нужен hook на точку проверки; конкретный скрипт зависит от реализации целевого приложения.
-
-Then two things: install the CA into the system trust store, and handle certificate pinning — most real apps pin, so an error is by design.
 
 ### Цена трёх нагрузок одновременно / Running all three at once
 
@@ -573,17 +511,11 @@ Then two things: install the CA into the system trust store, and handle certific
 
 До этого речь шла о том, что происходит на телефоне. Этот раздел делает шаг наружу: **телефон — уже не просто терминал, а точка входа во все машины, которые вы ведёте сами.**
 
-Everything so far has been about what happens on the phone. This section steps outward: **the phone is the entry point to every machine you run yourself.**
-
 ### Зачем сначала нужен сетевой слой / Why you need a network layer first
 
 Удалённое управление своим роутером, сервером или NAS упирается в реальность: **они не в одной сети.** У домашнего канала редко есть стабильный публичный адрес, операторы нередко вкладывают трансляцию адресов, а телефон весь день прыгает между сотовой сетью и чужим Wi-Fi.
 
-Managing your own router, server or NAS remotely runs into one reality: **they are not on the same network.**
-
 Классический ответ — проброс портов на роутере, но без стабильного адреса куда пробрасывать? Нужен **оверлейный слой сети**: стянуть устройства, разбросанные по разным сетям, в одну виртуальную подсеть, каждому с постоянным адресом.
-
-The traditional answer is port forwarding — but with no stable address, forward to what? You need an **overlay network**.
 
 ### EasyTier: децентрализованный оверлей / EasyTier: decentralised overlay
 
@@ -628,8 +560,6 @@ uri = "tcp://<other-node>:11010"   # минимум один известный 
 
 Оверлей решает только достижимость. Вход решает SSH-ключ:
 
-The overlay only solves reachability, not authorisation.
-
 ```sh
 # приватный ключ внутри chroot, права обязательно 600, иначе ssh откажется
 chmod 600 ~/.ssh/id_ed25519
@@ -660,9 +590,7 @@ Host <server-alias>
 2. **Псевдонимы, не адреса.** Смена устройства или подсети — одна строка в `~/.ssh/config`; скрипты и навыки агента не трогаются.
 3. **Ставьте `from=`, где можете.** Ограничьте адрес источника в `authorized_keys`, чтобы потерянный ключ нельзя было сразу использовать откуда угодно.
 
-1. **The private key never leaves the phone.**
 2. **Aliases, not addresses.**
-3. **Add `from=` where you can.**
 
 ### Для чего это реально используется (обезличено) / What it is actually used for (redacted)
 
@@ -688,8 +616,6 @@ Host <server-alias>
 
 По логике предыдущих разделов путь должен быть таким: поставить клиент EasyTier на NAS → войти в ту же сеть → получить постоянный виртуальный адрес → достучаться по `ssh` или через веб-панель. Трудность не в оверлее, а в **модели прав NAS**: на большинстве потребительских NAS SSH выключен по умолчанию, а когда включён — обычно ограничен админской учёткой, которую редко стоит отдавать автоматике.
 
-If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account**.
-
 ### Границы / Boundaries
 
 - **Только свои устройства.** В этой сети должны быть ваш роутер, ваш сервер. Не добавляйте чужие машины и не связывайте сети, которыми не владеете.
@@ -706,8 +632,6 @@ If you try it: **validate on a spare device or VM before touching the production
 ### Взаимный вызов: чей угодно шлюз, откуда угодно / Mutual invocation: anyone's gateway, from anywhere
 
 До этого речь шла о том, как телефон вызывает других. Обратное тоже верно, и в этом настоящая ценность оверлея: **каждый узел одновременно вызывающий и вызываемый.**
-
-The previous sections were all about the phone calling others. The reverse holds too: **every node is both caller and callee.**
 
 #### Три направления / Three directions
 
@@ -779,13 +703,9 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 Предыдущий раздел был о том, как **вы** дотягиваетесь до устройств. Этот идёт дальше: **агенты на обоих концах говорят друг с другом и работают вместе.**
 
-The previous section was about the phone reaching other machines. This one goes further: **agents on both ends talk to each other and work together.**
-
 ### Зачем разделять, а не делать всё на одной стороне / Why split
 
 Телефон может запускать агента, но не должен запускать всё. Сильные стороны разные:
-
-The phone can run an agent, but it should not run everything.
 
 | Ось / Dimension | Телефон / Phone | Десктоп / Desktop |
 |---|---|---|
@@ -837,8 +757,6 @@ The phone can run an agent, but it should not run everything.
 
 Ценный побочный эффект: **в слое памяти телефона хранится «что делал десктоп в прошлый раз».** На следующий день спросите с телефона, закончилась ли вчерашняя классификация, — и получите ответ, потому что результат уже записан в память.
 
-A valuable side effect: **the phone's memory tier holds "what the desktop did last time".**
-
 Именно поэтому память важнее выбора модели: **смена модели не рвёт непрерывность; обрыв памяти рвёт всё.**
 
 **Swapping models does not break continuity; breaking memory breaks everything.**
@@ -860,18 +778,12 @@ A valuable side effect: **the phone's memory tier holds "what the desktop did la
 
 Удалённое управление — про то, как **вы** дотягиваетесь до устройств; этот раздел — про то, как **агент** дотягивается до агента. Оба едут на одном слое: EasyTier даёт сеть, SSH даёт аутентификацию, протокол агента идёт сверху.
 
-Remote control was about **you** reaching devices; this is about **agents** reaching agents.
-
 Настроите один раз — получите три вещи: вы входите, агенты соединяются, файлы ходят в обе стороны.
-
-Set it up once and you get all three.
 
 ---
 ## Сосуществование с хостом / Host coexistence design
 
 Трудное в такой двойной конфигурации — не «запустить», а «оставить хост обычным телефоном после запуска». Три инженерных решения:
-
-The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:
 
 1. **Данные отделены от каталога модуля / Data decoupled from the module dir** — рабочие данные лежат вне каталога модуля: отдельно резервируются, допускают несколько экземпляров, переживают обновление / Runtime data lives outside the module directory — independently backupable, multi-instance capable, survives upgrades
 2. **Суженная поверхность авторизации / Narrowed authorization surface** — выдача root идёт через выделенный мост; универсального бинарника `su` на хосте нет, каждое повышение поддаётся аудиту / Root authorization flows through a dedicated bridge; no generic `su` binary on the host, every elevation auditable
@@ -883,19 +795,13 @@ The hard part of this dual form factor isn't getting it running — it's keeping
 
 **What these three decisions are really for is the finished form**: afterwards it is no longer "a test phone with odd things installed" but an everyday primary device. That is the end state, not the tinkering.
 
-Each of the three stands on its own engineering merit: backupable, auditable, reproducible. The side effect is that the environment baseline is no longer the one everyone gets by default — apps that anchor on that baseline stop misjudging the device, so everyday apps and the workstation **share one phone**: payments, QR scans and Ghidra builds without interfering.
-
 Процедуры — ниже, в разделе «Подробности сборки», §4.
-
-Procedures are in **Build notes §4** below.
 
 ---
 
 ## Измеренное энергопотребление / Measured power profile
 
 Прямое чтение с интерфейса батареи (8300 мА·ч, здоровье 100%):
-
-Read directly from the battery interface (8300 mAh, 100% health):
 
 | Сценарий / Scenario | Ток / Current | Мощность / Power | Оценка работы / Runtime est. |
 |---|---|---|---|
@@ -925,14 +831,11 @@ Read directly from the battery interface (8300 mAh, 100% health):
 
 От нуля до единицы. Каждый шаг — публичное знание; трудное — дисциплина интеграции.
 
-Zero to one. Every step is public knowledge; the hard part is integration discipline.
-
 1. **Слой модулей на хосте / Host-side module layer** — установите два основных модуля в менеджере: менеджер жизненного цикла chroot и мост хоста для этой конфигурации
    ![Менеджер модулей: chroot и мост](docs/screenshots/01-module-manager.jpg)
 2. **Жизненный цикл chroot / chroot lifecycle** — отдельное приложение управляет запуском, остановкой и резервированием; журналы монтирования и пространств имён выводятся в реальном времени, автозапуск — один флажок
    ![Приложение менеджера Ubuntu chroot](docs/screenshots/02-ubuntu-chroot-manager.jpg)
 3. **Настройка сосуществования / Host coexistence tuning** — три рычага выше (разделённый путь данных, мост авторизации, автозапуск службы)
-   Tune the three coexistence levers (separated data path, dedicated auth bridge, service autostart — see above)
 4. **Тест на виртуальном дисплее / Virtual display for testing** — целевое приложение поднимается на изолированном втором экране; основной экран остаётся вашим
    ![Веб-интерфейс с панелью виртуального дисплея](docs/screenshots/04-web-ui-virtual-display.jpg)
 5. **Хост остаётся обычным телефоном / The host stays a daily phone** — лончер, повседневные приложения, мониторинг на месте, AI живёт капсулой в строке состояния
@@ -957,8 +860,6 @@ Zero to one. Every step is public knowledge; the hard part is integration discip
 > **Сразу о границах документа.** Ниже — **примерный ход**, а не посимвольно воспроизводимый скрипт установки. Имена модулей, пакетов, порты, пути и способ автозапуска — это выбор данного устройства: другая модель, другая сборка ОС или другие предпочтения всё меняют. **Этого хода достаточно, чтобы воспроизвести ту же форму; но он не примет за вас каждое решение.** В каждом разделе помечено, что заменяемо.
 >
 > **Read this first.** What follows is a **rough flow**, not a character-for-character install script.
-
-This is the zero-to-one executable path: from flashing the first module to the final acceptance command. Every step has a verification command — **do not move on until the previous one passes.**
 
 ### Порядок важен / The order matters
 
@@ -1253,8 +1154,6 @@ grep -rn "/data/Ubuntu" /data/adb/modules/*/system/bin/ /data/adb/service.d/ 2>/
 
 DSH требует Node.js 22. Пакет Node из дистрибутива внутри chroot обычно сильно старше — не играйте в лотерею с `apt install nodejs`.
 
-DSH requires Node.js 22. The distro package inside a chroot is usually far older — do not gamble on `apt install nodejs`.
-
 ```sh
 # внутри chroot
 uname -m                       # должно быть aarch64
@@ -1282,8 +1181,6 @@ ldd --version | head -1        # посмотрите текущий glibc
 
 Если версия ниже требуемой — два пути: взять сборку Node, совместимую с glibc, или обновить дистрибутив внутри chroot (здесь Ubuntu 26.04, её glibc достаточно свежая). **Не замазывайте случайными сторонними сборками** — при несовпадении версий отладка тяжелее, чем при чистой установке.
 
-If `node -v` fails with `GLIBC_2.xx not found`, use a glibc-compatible build or upgrade the distro inside the chroot.
-
 ---
 
 ### Шаг 3 · развёртывание DSH / Step 3 · deploy DSH
@@ -1298,8 +1195,6 @@ dsh --profile web --port 3080 --no-open
 - `--profile web` — подгружает набор плагинов веб-интерфейса
 - `--port 3080` — фиксированный порт; плитка, капсула и сторожевой процесс ищут именно 3080
 - `--no-open` — **без него запуск встаёт на попытке открыть браузер, которого внутри chroot нет. Процесс живёт, но никогда не занимает порт**
-
-All three flags are required. Without `--no-open` the startup blocks trying to launch a browser that does not exist inside the chroot.
 
 **Сначала запустите вручную.** При ручном запуске видно весь вывод и сразу ясно, на каком шаге отказ. Отдавать службе — только на шаге 6.
 
@@ -1464,8 +1359,6 @@ cat /data/local/tmp/ai-host.log
 
 Настройка сосуществования — §4, чек-лист приёмки — §6. Только после обоих устройство готово быть повседневным телефоном.
 
-Coexistence tuning is §4, the acceptance checklist is §6. Both done, and the device is ready to be a daily phone.
-
 ---
 
 ### Проверка одной командой / One-shot check
@@ -1483,8 +1376,6 @@ echo "=== автозапуск ==="     ; ls -l /data/adb/service.d/*.sh 2>/dev/
 
 Шесть строк с осмысленным выводом — цепочка собрана. Пустая строка отправляет вас назад к соответствующему шагу.
 
-Six lines, all with sensible output, means the chain is wired.
-
 ---
 ## Подробности сборки / Build notes
 
@@ -1494,26 +1385,16 @@ Six lines, all with sensible output, means the chain is wired.
 >
 > **The walkthrough above is the manual; this section is the reasoning.**
 
-The eight steps above are the skeleton. This section covers where people actually get stuck — and section 0 comes before all of it.
-
 ### 0. Собирайте на запасном — потом он станет основным / Build on a spare — then it becomes the daily phone
 
 Сразу о цели: **если довести до конца, получится стабильный, безопасный аппарат, пригодный как основной повседневный телефон.** Платежи, QR-коды, банк, контакты, переписка — всё на том телефоне, который вы носите с собой. OnePlus Ace 6T из этой статьи заменил прежний основной аппарат после настройки из §4 и прохождения чек-листа приёмки. Теперь это единственный телефон в работе.
-
-The goal, stated up front: **done properly, this ends as a stable, safe, daily-driver device.**
 
 Но **этап сборки** и **этап эксплуатации** — разные вещи:
 
 - **Этап сборки**: root, модули, правка монтирования, сторожевой процесс — это эксперимент на устройстве, которое может стать кирпичом. Одна ошибка стоит контактов и переписки. Поэтому сборка идёт на запасном, основной не трогаем.
 - **Этап эксплуатации**: когда три решения из §4 выполнены и чек-лист приёмки пройден, аппарат возвращается в состояние обычного повседневного телефона. В карман он попадает именно на этом этапе.
 
-The **build phase** and the **run phase** are different things. Build on a spare; ship to daily only after the checklist passes.
-
 **Устройство из этой статьи**: OnePlus Ace 6T использовался как запасной во время сборки и настройки, затем — как повседневный телефон.
-
-Rules before anything else: **this phone is expendable. Do not use your daily driver.**
-
-If the plan involves root, kernel modules, mount tampering, and a resident watchdog process, you are experimenting on a device that can brick. One bad agent action, one misaimed mount repair, one killed zygote, and what you lose is the only phone carrying your contacts, banking apps and chat history.
 
 **Use a spare phone.** The device documented here is a OnePlus Ace 6T kept exclusively as the test unit. The daily driver was never touched.
 
@@ -1540,8 +1421,6 @@ If the plan involves root, kernel modules, mount tampering, and a resident watch
 
 Реализация здесь привязана к трём вещам семейства OPPO. На другом аппарате меняются все три.
 
-The specifics here bind to three things that are OPPO-family. On another brand all three change:
-
 | Возможность / Capability | OPPO (здесь) | Другие бренды / Other brands |
 |---|---|---|
 | Капсула в строке состояния / status capsule | Fluid Cloud | Xiaomi/Redmi — Focus Notifications; vivo/iQOO — Atomic Notifications; Huawei/Honor — Live Window; Samsung — Now Bar. **API разные, общего слоя нет** / Different APIs, no common layer |
@@ -1551,8 +1430,6 @@ The specifics here bind to three things that are OPPO-family. On another brand a
 **Как адаптировать / How to adapt**
 
 Не ищите универсальное руководство, его нет. Проверяйте по порядку на целевом аппарате:
-
-Do not hunt for a generic guide — there is none. Probe in this order:
 
 1. **Можно ли вообще получить root** — открыт ли исходник ядра, есть ли готовая сборка GKI или сторонняя. Если нет — не начинайте / **Can it be rooted at all?** Is the model's kernel source available, is there an existing GKI or third-party kernel build. If not, stop.
 2. **Можно ли перехватить капсулу** — посмотрите структуру одного уведомления-капсулы и проверьте, может ли стороннее приложение зарегистрировать свою. Если нет — откатитесь к «плитка + веб-консоль», теряете одну точку входа, не всю систему / **Can the capsule be taken over?** If not, drop to tile + web console.
@@ -1566,16 +1443,12 @@ Do not hunt for a generic guide — there is none. Probe in this order:
 
 Этому слою нужны два компонента с непересекающимися задачами.
 
-This layer needs two components, with non-overlapping jobs:
-
 | Компонент / Component | Источник / Upstream | Роль / Role |
 |---|---|---|
 | **Ubuntu Chroot** v4.x | установка из менеджера модулей / module manager | полный ARM64 Linux userspace; запуск/остановка/резервирование/автозапуск / full ARM64 Linux userspace; start/stop/backup/boot autostart |
 | **AI Mobile Use** (`agent_mobile_use_0.8.6_fluidcloud`) | `guzhou079-arch/deepseek-harness-android` (содержит vd_server, GlowService, ToolMain) | веб-консоль как служба + плитка + капсула состояния + виртуальный дисплей / console-as-a-service, tile entry, status capsule, virtual display |
 
 Имя пакета — `com.agent.mobileuse`, файл модуля — `agent_mobile_use_0.8.6_fluidcloud`. Имя каталога в менеджере зависит от того, кто собирал пакет: на этом устройстве он переименован в `harness_fluid_cloud_unified`, поэтому `MODDIR` в скрипте сторожевого процесса должен соответствовать, иначе восстановление шаблона молча провалится.
-
-The package name is `com.agent.mobileuse`; the module file is `agent_mobile_use_0.8.6_fluidcloud`. The directory name depends on whoever packaged it — on this device it was renamed to `harness_fluid_cloud_unified`, so `MODDIR` must follow it or template restoration silently fails.
 
 Три точки входа / Three entry points:
 
@@ -1589,13 +1462,9 @@ The package name is `com.agent.mobileuse`; the module file is `agent_mobile_use_
 
 Здесь upstream доработан. На этом устройстве `com.agent.mobileuse` — **инфраструктура взаимодействия**: сторожевой процесс, su-мост, веб-окно, капсула, виртуальный диск — всё его; поэтому случайный перехват экрана — проектное поведение, а не баг. Обратная сторона столь же важна: **агент не должен захватывать основной экран через adb или специальные возможности.** Первое — действие самого компонента хоста, второе — выход агента за границы.
 
-The upstream has been modified here. On this device `com.agent.mobileuse` is the **interaction infrastructure**: watchdog, su bridge, web window, capsule, virtual disk all belong to it, so occasional screen takeover is by design, not a bug. The flip side: **the agent must never grab the main screen via adb or accessibility.**
-
 ### 2. Установка DSH внутри chroot / Installing DSH inside the chroot
 
 Когда chroot поднят, установите внутри Node.js 22, затем:
-
-With the chroot up, install Node.js 22 inside it, then:
 
 ```sh
 npm i -g @deepseek-ai/dsh
@@ -1604,11 +1473,7 @@ dsh --profile web --port 3080 --no-open
 
 `--no-open` не опция. Внутри телефонного chroot нет браузера по умолчанию, который можно запустить; без этого флага запуск встаёт на попытке его открыть.
 
-`--no-open` is not optional. There is no default browser to launch from inside a phone chroot; without it, startup blocks on the attempt.
-
 Консоль слушает только `127.0.0.1`. Открывайте в браузере самого телефона `http://127.0.0.1:3080` или входите напрямую через плитку или капсулу.
-
-The console binds to `127.0.0.1` only. Reach it from the phone's own browser, or straight through the tile or capsule.
 
 ### 3. Два плагина, которые ставят первыми / Two plugins to install first
 
@@ -1623,28 +1488,18 @@ The console binds to `127.0.0.1` only. Reach it from the phone's own browser, or
 
 Второй гораздо важнее выбора модели. Именно он решает, помнит ли сегодняшняя сессия то, что вы решили на прошлой неделе. Это самый недооценённый слой здесь и тот, что сильнее всего меняет ощущение от работы.
 
-The second one matters far more than which model you pick. It decides whether today's session still knows what you decided last week. It is the most overlooked layer here, and the one that changes the experience most.
-
 После установки перезапустите `dsh --profile web`. Проверка живучести: в системном промпте новой сессии должен появиться раздел снимка памяти рантайма. Нет — плагин не загружен.
-
-Restart `dsh --profile web` after installing. Liveness check: a new session's system prompt should contain the runtime memory snapshot section.
 
 ### 4. Настройка сосуществования / Coexistence tuning
 
 Это первая стена, в которую упираешься.
 
-This is the first wall you hit.
-
 Штатный модуль Ubuntu Chroot рассчитан на «чистую установку»: один фиксированный путь, универсальный набор монтирований, стандартный маршрут авторизации. Для эксперимента на одной машине это нормально. Как только телефон становится **рабочей станцией**, появляются два конфликта.
-
-The stock Ubuntu Chroot module is built for a clean install: one fixed path, one generic mount set, one standard authorization route. Once the phone is a **working station**, two conflicts appear:
 
 - **Обновления модуля против владения данными** — данные лежат внутри каталога модуля и перезаписываются при обновлении; резервную копию не отделить / **Module upgrades vs. data ownership** — data sits inside the module directory and gets overwritten on upgrade
 - **Коммерческие приложения с базовой линией целостности** — многие приложения считают «известный путь / известную подпись монтирования / известный артефакт авторизации» базовой линией окружения и отказываются запускаться при несовпадении / **Commodity apps with integrity baselines** — many apps treat known paths and mount signatures as the environment baseline
 
 Другая половина — не «приложения злобствуют», они просто судят по своей базовой линии. Менять можно только свою сторону.
-
-The other half is not "apps being hostile" — they judge by their own baseline. The only side you can change is yours.
 
 #### 4.1 Отделить данные от каталога модуля / Decouple data from the module directory
 
@@ -1696,8 +1551,6 @@ mount | grep /data/ws/rootfs
 
 На практике: постоянная служба держит root и слушает локальный сокет или только `127.0.0.1`; клиенты вызывают её вместо `su -c`. Сам мост живёт так же, как в §4.3.
 
-In practice: a resident service holds root and listens on a local socket or `127.0.0.1` only; clients call it instead of `su -c`.
-
 **Замечание**: список разрешённых вызывающих — это граница безопасности, а не настройка удобства. Открыть его «для любого вызывающего» — вернуть всю ту поверхность, которую вы только что сузили.
 
 **Note**: the bridge's allowlist is a security boundary, not a convenience setting.
@@ -1735,8 +1588,6 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 ### 5. Как реально пишется сторожевой процесс / Writing the watchdog
 
 Живучесть не делается «перезапуском каждые N минут». Сторожевой процесс в этой конфигурации (`bin/watchdog.sh`, host-side guard) уже заплатил за эти уроки.
-
-Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`bin/watchdog.sh`, host-side guard) has already paid for these lessons:
 
 **Архитектурное правило: ноль демонов внутри chroot.** Автозапуск, живучесть, проверки и починка монтирований выполняются на стороне Android, с входом через `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s`. Демон внутри chroot умирает вместе с пространством имён монтирования — и уносит с собой `/dev`.
 
@@ -1776,27 +1627,19 @@ Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`
 
 Свобода формы: не хватает вычислений — оркестрируй, мал экран — подключайся удалённо. Хост в кармане присутствует чаще, чем хост на столе.
 
-Form-factor freedom: orchestrate when compute is short, remote in when the screen is small. The host in your pocket is more often present than the one on your desk.
-
 **Вопрос: чем это отличается от серийных «AI-смартфонов»? / How is this different from commercial "AI phones"?**
 
 У серийных AI — это приданный вендором функциональный модуль: границы возможностей задаёт OTA, память в облаке вендора, остановка сервиса равна амнезии. В этой конфигурации AI — постоянный оператор машины: права системного уровня, память локальная и экспортируемая, жизнь не привязана ни к одному вендору.
 
-Commercial AI phones ship a vendor-stationed feature: capability bounded by OTA, memory in vendor cloud, amnesia on shutdown. In this form factor the AI is the resident operator.
-
 **Вопрос: это воспроизводимо? / Can this be replicated?**
 
 Да. «Порядок сборки» выше — полный путь: слой модулей → chroot → настройка сосуществования → виртуальный дисплей → веб-консоль → подключение моделей. Каждый шаг — публичное знание; трудное — дисциплина интеграции и обслуживания.
-
-Yes. The build walkthrough above is the full path. Every step is public knowledge; the hard part is integration and maintenance discipline.
 
 ---
 
 ## Измеренные свидетельства / Live evidence
 
 Документация без подтверждений неубедительна, поэтому здесь — живые показания с самой машины. Не схемы, а воспроизводимый вывод команд.
-
-This is documentation, so here are live readings taken from the machine itself — not diagrams, but reproducible command output.
 
 **Момент снятия / Captured**: `2026-12-08T00:32:27+08:00` (Asia/Shanghai)
 
@@ -1818,19 +1661,13 @@ This is documentation, so here are live readings taken from the machine itself �
 
 **Как воспроизвести / Reproducing this.** Каждая строка выполняется на вашем аппарате. Числа не совпадут (модель, нагрузка, износ батареи), но **форма** должна совпасть: 3080 только на loopback, процесс агента в памяти, непрерывные показания батареи, запас накопителя. Если форма не сходится — где-то цепочка не собрана.
 
-Every row above runs on your own device. Your numbers will differ — model, load, battery age — but the **shape** should match. If the shape is wrong, something in the chain is not wired.
-
 **О том, «настоящее ли это» / On whether this is real.** Доказывать скриншотами я не стану: изображения правят, текст сочиняют. Способ проверки ровно один — **собрать это на своём аппарате**. Таблица выше нужна лишь как базовая линия для сверки: если такая конфигурация действительно работает на OnePlus Ace 6T, её показания выглядят так.
-
-I am not going to prove anything with screenshots — screenshots can be edited, text can be invented. There is exactly one way to verify this stack: **build it on your own device.**
 
 ---
 
 ## О ссылках и распространении / On links and sharing
 
 Раздел объясняет, почему ссылки даются скупо.
-
-This section explains why links are handed out sparingly.
 
 **Даны домашние страницы репозиториев, а не прямые ссылки на пакеты.** Каждый модуль указывает на репозиторий GitHub, и читатель сам скачивает из Releases. Причины две: прямые ссылки умирают с каждой версией, а зайдя на страницу Releases, видно номер версии и историю обновлений — проверить дату публикации до установки дешевле, чем разбираться после.
 
@@ -1871,19 +1708,11 @@ This section explains why links are handed out sparingly.
 
 При входе сразу пишите суть — на «ты тут?» не отвечают. Группа только про эту конфигурацию; реклама и наборы удаляются.
 
-State your question when you join — "you there?" gets ignored. The group is for this form factor only; ads and recruiting get removed.
-
 **Область / Scope** — только технические вопросы этой конфигурации: выбор модулей, монтирование chroot, устройство сторожевого процесса, настройка DSH, адаптация под другие бренды.
-
-Technical discussion of this form factor only: module choices, chroot mounts, watchdog design, DSH configuration, cross-brand adaptation.
 
 **Что не предлагается / Not offered** — сборка под заказ, индивидуальные работы, продажа готовых устройств, аккаунты и подписки. Что ставить, что покупать и каким аккаунтом пользоваться — оформляйте через официальные каналы.
 
-No commissioned builds, no custom work, no finished devices for sale, no accounts or subscriptions.
-
 **Одно предупреждение / One warning** — не собирайте на основном телефоне: сначала соберите и проверьте, потом переезжайте. Конечная точка — повседневный основной аппарат, но **«работает» — это результат настройки, а не установки**. Сорвётся что-то посередине — цена этому всё, что лежит в единственном телефоне. Сначала пройдите чек-лист на запасном, потом говорите о замене.
-
-Do not try this on your daily phone. Section 0 says it, and it bears repeating.
 
 ---
 
@@ -1892,5 +1721,3 @@ Do not try this on your daily phone. Section 0 says it, and it bears repeating.
 CC BY-NC-SA 4.0 (документация / documentation)
 
 Полный текст — в [LICENSE](LICENSE).
-
-Full text in [LICENSE](LICENSE).

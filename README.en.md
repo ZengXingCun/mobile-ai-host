@@ -76,27 +76,27 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 ### Diagram 1 · one phone
 
 ```
-                    你 / You
-        主屏 · 快捷磁贴 · 状态胶囊
-                     │
-                     ▼
+                          You                           
+          main screen · tile · status capsule           
+                           │                            
+                           ▼                            
 ┌──────────────────────────────────────────────────────┐
 │  Android (rooted)                                    │
 │                                                      │
-│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App     │
-│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口         │
-│  service.d + 看门狗     ← chroot 与服务的存活        │
+│  Virtual display  ← agent drives apps here           │
+│  Tile / capsule  ← entry to the console              │
+│  service.d + watchdog  ← keeps chroot alive          │
 │                                                      │
 │  ┌────────────────────────────────────────────────┐  │
 │  │  Ubuntu chroot (ARM64)                         │  │
 │  │                                                │  │
-│  │    感知 Perception                             │  │
-│  │     控件树 → OCR → 视觉模型                    │  │
+│  │    Perception                                  │  │
+│  │     UI tree → OCR → vision model               │  │
 │  │                                                │  │
 │  │    DSH Web :3080                               │  │
-│  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
-│  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
-│  │     └── 模型网关 :<gw-a> :<gw-b>               │  │
+│  │     ├── Memory     runtime / docs / long-term  │  │
+│  │     ├── Toolchain  Ghidra·jadx·frida           │  │
+│  │     └── Model gateway :<gw-a> :<gw-b>          │  │
 │  └────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────┘
 ```
@@ -106,22 +106,21 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 ### Diagram 2 · several machines
 
 ```
-                   手机 / Phone
-          ┌──────────────────────────────┐
-          │ DSH      :3080               │
-          │ 模型网关  :<gw-a> :<gw-b>    │
-          └───────────┬──────────────────┘
-                      │
-              EasyTier 覆盖网络
-              10.<a>.<b>.0/24
-              ◀────────────▶
-              双向：谁都能调谁
-                      │
-   ┌──────────┬───────┴───────┬──────────┐
-   │          │               │          │
- 路由器     服务器          桌面 DSH     NAS
- :网关                       :网关      未实测
-                 （还可继续加节点）
+                  Phone                   
+        ┌────────────────────────────────┐
+        │ DSH      :3080                 │
+        │ Model gateway :<gw-a> :<gw-b>  │
+        └────────────┬───────────────────┘
+                     │
+             EasyTier overlay             
+             10.<a>.<b>.0/24              
+      either side can call the other      
+                     │
+   ┌─────────┬─────────┬──────────┬──────┐
+   │         │         │          │      │
+     Router    Server   Desktop DSH  NAS
+    :gateway             :gateway untested
+        (more nodes can be added)         
 ```
 
 **This answers "how these machines cooperate".** Three points:

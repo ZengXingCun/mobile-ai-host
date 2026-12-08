@@ -452,6 +452,232 @@ Then two things: install the CA into the system trust store, and handle certific
 **You specify `target_display`.** The agent does not guess, and does not read any UI you have not pointed it at.
 
 ---
+## 원격 제어: 스마트폰이 곧 휴대용 운영 단말 / Remote control: the phone as a pocket ops terminal
+
+지금까지는 "스마트폰 안에서 무슨 일이 일어나는가"였습니다. 이 절은 한 걸음 밖으로 나갑니다: **스마트폰은 더 이상 단말이 아니라, 직접 운영하는 모든 기계로 들어가는 입구입니다.**
+
+Everything so far has been about what happens on the phone. This section steps outward: **the phone is the entry point to every machine you run yourself.**
+
+### 왜 먼저 네트워크 계층이 필요한가 / Why you need a network layer first
+
+자기 공유기, 서버, NAS를 원격 관리하려면 현실에 부딪힙니다: **같은 네트워크에 있지 않습니다.** 가정 회선에 고정 공인 주소는 거의 없고, 통신사가 다중 주소 변환을 하기도 하며, 폰은 하루 종일 셀룰러와 남의 Wi-Fi를 오갑니다.
+
+Managing your own router, server or NAS remotely runs into one reality: **they are not on the same network.**
+
+전통적 답은 공유기의 포트 포워딩이지만, 고정 주소가 없으면 어디로 보낼까요. 그래서 **오버레이 네트워크**가 필요합니다 — 서로 다른 네트워크에 흩어진 기기를 하나의 가상 서브넷으로 끌어들이고, 각자 변하지 않는 주소를 갖게 합니다.
+
+The traditional answer is port forwarding — but with no stable address, forward to what?
+
+### EasyTier: 탈중앙 오버레이 / EasyTier: decentralised overlay
+
+이 문서는 [EasyTier](https://github.com/EasyTier/EasyTier)(Rust 구현, **LGPL-3.0**, 15k+ star, 현재도 활발)를 씁니다. 이유는 셋: **중앙 노드가 없음** — 노드끼리 직접 홀펀칭하고 안 되면 중계; **단일 바이너리** — `easytier-core` 하나로 돌아 폰 chroot에 넣기 쉬움; **크로스 플랫폼** — 공유기·서버·데스크톱·폰이 같은 프로토콜.
+
+**라이선스 주의**: LGPL-3.0은 자유로운 사용과 수정을 허용하지만, 수정 후 **재배포**하면 LGPL에 따라 해당 소스를 제공해야 합니다. 개인 사용에는 영향이 없습니다. 남에게 배포하기 전에 조항을 읽으세요.
+
+이 기기 실측 상태(가상 주소는 서브넷으로 마스킹):
+
+```sh
+easytier-cli node
+```
+
+| 항목 / Item | 값 / Reading |
+|---|---|
+| 가상 주소 / virtual IP | `10.144.144.x/24` (기본 서브넷) |
+| 호스트명 / hostname | `Chroot` |
+| 피어 수 / peers | 8+ |
+| 대기 / listeners | `tcp/udp 11010`, `wg 11011` |
+| NAT 유형 / NAT type | `PortRestricted` |
+
+**이 기기는 클라이언트이면서 중계 후보입니다.** 모든 노드가 같은 포트를 열고, 먼저 연결된 쪽이 나머지를 전달합니다. 서버/클라이언트 역할 구분은 없고 위상적 거리만 있습니다.
+
+**This device is simultaneously a client and a relay candidate.**
+
+설정은 `/etc/easytier/config.toml`에 있고 의도적으로 단순합니다:
+
+```toml
+instance_name = "<node-name>"
+hostname      = "<node-name>"
+dhcp = false                     # 고정 가상 주소. DHCP 안 씀
+
+[[peer]]
+uri = "tcp://<other-node>:11010"   # 알려진 피어 최소 하나. 나머지는 발견에 맡김
+```
+
+**왜 DHCP를 끄는가.** 원하는 건 절대 변하지 않는 주소이고, `~/.ssh/config`에 적기 위한 것입니다. DHCP 할당은 움직이고, 움직일 때마다 설정을 고쳐야 합니다.
+
+**Why disable DHCP.** You want an address that never changes.
+
+### 키를 어디에 두고 어떻게 쓰는가 / Where the key lives
+
+오버레이는 "도달"만 해결합니다. "진입"은 SSH 키가 해결합니다.
+
+The overlay only solves reachability, not authorisation.
+
+```sh
+# 개인키는 chroot 안. 권한은 600. 아니면 ssh가 거부한다
+chmod 600 ~/.ssh/id_ed25519
+
+# 별칭으로 접속. 명령줄에 주소를 쓰지 않는다
+ssh <router-alias>
+ssh <server-alias>
+```
+
+`~/.ssh/config`의 각 별칭이 가상 주소를 가리킵니다:
+
+```
+Host <router-alias>
+    HostName 10.144.144.<n>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 30
+
+Host <server-alias>
+    HostName 10.144.144.<m>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+**세 가지 강한 규칙 / Three hard rules**
+
+1. **개인키는 기기 밖으로 나가지 않는다.** chroot의 `~/.ssh/`, 권한 600. 복사하지 않고, 자신에게 보내지 않고, 동기화 폴더에 두지 않습니다.
+2. **주소가 아니라 별칭으로.** 기기나 세그먼트가 바뀌어도 `~/.ssh/config` 한 줄만 고치면 되고, 스크립트와 agent 스킬은 건드리지 않습니다.
+3. **`from=`을 쓸 수 있으면 쓴다.** `authorized_keys`에서 발신 주소를 제한해 두면 키를 잃어도 아무 데서나 즉시 쓰이지 않습니다.
+
+1. **The private key never leaves the phone.**
+2. **Aliases, not addresses.**
+3. **Add `from=` where you can.**
+
+### 실제 용도(마스킹) / What it is actually used for (redacted)
+
+아래는 모두 이 기기에서의 실제 용도이며, 주소와 기기 식별자는 가렸습니다:
+
+| 상황 / Scenario | 무엇을 / What |
+|---|---|
+| **공유기 설정** | 포트 포워딩 변경, 연결 상태 확인, 서비스 재시작. 귀가도 벤더 클라우드도 불필요 |
+| **서버 운영** | 생존 확인, 로그 수집, 프로세스 재시작, 패키지 설치 |
+| **자체 서비스** | 게이트웨이, 패널, 정기 작업. 모두 이 망 안에 있고 폰에서 직접 닿음 |
+| **기기 간 파일** | `scp` / `rsync`가 두 가상 주소 사이를 오가고 제3자를 거치지 않음 |
+| **CI나 백업** | 폰의 산출물을 정기적으로 서버로, 또는 그 반대로 |
+
+**이것이 형태에 중요한 이유.** agent가 조작할 수 있는 것이 이 폰뿐이 아닙니다 — 공유기에 SSH해 설정을 바꾸고, 서버에서 서비스를 재시작합니다. **폰은 "단말"에서 "제어면"으로 변하고**, 손에 있는 것은 주머니 크기 한 대뿐입니다.
+
+**Why this matters.** **The phone turns from a terminal into a control plane.**
+
+### 가정용 NAS / Home NAS
+
+**이 항목은 이 문서에서 실측하지 않았습니다.** 같은 방법의 자연스러운 확장이라 적었을 뿐, 검증되었기 때문이 아닙니다.
+
+**This one is not tested here.**
+
+위 방법으로 추론하면 경로는 이럴 것입니다: NAS에 EasyTier 클라이언트 설치 → 같은 망 참여 → 고정 가상 주소 획득 → `ssh`나 웹 패널로 접근. 어려운 것은 망이 아니라 **NAS의 권한 모델**입니다. 가정용 NAS의 SSH는 기본적으로 꺼져 있는 경우가 많고, 켜도 관리 계정으로 제한되기 마련이며, 그 관리 계정은 자동화에 넘기기 적합하지 않습니다.
+
+If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account**.
+
+### 경계 / Boundaries
+
+- **자기 기기만 연결한다.** 이 망에 들어올 것은 자기 공유기, 자기 서버입니다. 남의 기기를 넣지 말고, 자기 것이 아닌 네트워크를 연결하지 마세요.
+- **키 유출은 열린 문.** 주기적으로 교체하고 `authorized_keys`에서 안 쓰는 줄을 지우세요.
+- **오버레이는 보안이 아니다.** 도달성은 해결하지만 인증은 SSH의 몫이고, 둘 다 "이 기계 자체에 구멍이 있는가"는 해결하지 않습니다. 패치는 계속 하세요.
+- **관리면을 공인에 노출하지 않는다.** 이 방식의 가치는 **공인 포트를 하나도 열지 않아도 된다**는 데 있습니다.
+
+- **Your own devices only.**
+- **A leaked key is an open door.**
+- **An overlay is not security.**
+- **Do not expose the management plane publicly.**
+
+---
+## 데스크톱 agent와의 협업 / Cooperating with a desktop agent
+
+앞 절은 "폰이 다른 기계에 닿는" 이야기였습니다. 이 절은 더 나아갑니다: **양쪽 agent가 서로 말하고 함께 일합니다.**
+
+The previous section was about the phone reaching other machines. This one goes further: **agents on both ends talk to each other and work together.**
+
+### 왜 나누어야 하는가 / Why split, instead of doing it all on one side
+
+폰도 agent를 돌릴 수 있지만, 모든 것을 돌려야 하는 것은 아닙니다. 잘하는 것이 다릅니다:
+
+The phone can run an agent, but it should not run everything.
+
+| 축 / Dimension | 폰 / Phone | 데스크톱 / Desktop |
+|---|---|---|
+| 연산 / compute | 충분하지만 한계. 무거운 작업엔 뜨거워짐 | 다중 코어, 큰 메모리, dGPU |
+| 상시성 / uptime | 항상 휴대, 항상 켜짐(몸에 붙어 있음) | 절전, 꺼질 수 있음 |
+| 입력 / input | 누워서 한 손으로 | 책상 앞에 앉아야 함 |
+| 저장 / storage | 수백 GB | 수 TB |
+| 강점 / good at | 지시, 확인, 가벼운 작업, 어디서나 | 컴파일, 인덱싱, 장시간 작업, 배치 |
+
+**결론은 "누가 대체하느냐"가 아니라 분업입니다: 폰이 판단하고 명령하며, 데스크톱이 힘을 냅니다.**
+
+**The conclusion is a division of labour: the phone decides and instructs, the desktop supplies the muscle.**
+
+### 세 가지 협업 방식 / Three ways to cooperate
+
+| 방식 / Mode | 경로 / Link | 맞는 상황 / Use when |
+|---|---|---|
+| **SSH 직결** | 폰에서 SSH로 명령 실행 | 단발 작업, 대화 불필요 |
+| **agent 대 agent** | 폰 agent가 원격 제어 프로토콜로 데스크톱 DSH를 구동 | 왕복 확인이 필요한 다중 턴 |
+| **두 agent 릴레이** | 폰이 분할 → 데스크톱이 실행 → 결과 반환 | 장시간 작업, 야간 실행 |
+
+**두 번째가 핵심입니다.** 데스크톱에 DSH 인스턴스를 하나 띄우고 폰에서 원격 제어로 붙습니다 — 메시지를 보내고, 답을 읽고, 상태를 봅니다. 손에서 조작하는 것과 다르지 않습니다. 당신은 침대에서 폰을 만지고 있고, 실제로 일하는 것은 데스크톱의 십수 코어입니다.
+
+**The second one is the crux.**
+
+### 실제 사용 방식 / One real pattern
+
+```
+당신(누워서, 폰): "이 이미지들을 내용으로 분류하고 중복을 골라줘"
+  ↓
+폰 agent: 먼저 장수 확인 → 800장, 여기서 돌리면 오래 걸림
+  ↓
+폰 agent → 데스크톱 agent: "<경로>에 800장. 내용으로 클러스터링하고 중복 목록을 내줘"
+  ↓
+데스크톱 agent: 20분 실행, 진행을 나눠서 보고
+  ↓
+폰 agent: 결과를 받아 목록으로 정리해 전달
+  ↓
+당신: "3·7·12 묶음은 남기고 나머지 삭제"
+  ↓
+폰 agent → 데스크톱 agent: 실행, 영수증
+```
+
+**당신이 판단한 것은 전체에서 두 번뿐입니다.** 그 사이 20분은 자고 있었거나 영상을 보고 있었습니다. **이것이 "모델을 밀어붙인다"의 실제 의미입니다 — 당신이 힘을 쓰는 것이 아니라, 작업이 돌아가고 당신은 요점에서 고개만 끄덕입니다.**
+
+**You made two judgments in the whole loop.**
+
+### 기억도 따라온다 / Memory follows you
+
+가치 있는 부산물: **폰 쪽 기억 계층에 "지난번 데스크톱이 무엇을 했는지"가 남습니다.** 다음 날 폰에서 "어제 그 분류 끝났어?"라고 물으면 답합니다. 결과가 이미 기억에 쓰였기 때문입니다.
+
+A valuable side effect: **the phone's memory tier holds "what the desktop did last time".**
+
+그래서 기억 계층이 모델 선택보다 중요합니다: **모델을 바꿔도 연속성은 안 끊기지만, 기억이 끊기면 전부 끊깁니다.**
+
+**Swapping models does not break continuity; breaking memory breaks everything.**
+
+### 대가와 경계 / Costs and boundaries
+
+| 항목 / Item | 설명 / Note |
+|---|---|
+| 회선 품질 / link quality | 양쪽이 온라인이어야 함. 데스크톱이 절전이면 닿지 않음 |
+| 지연 / latency | 망을 넘으면 한 왕복에 수백 ms~수 초. 밀리초 대화엔 부적합 |
+| 문맥 이중화 / doubled context | 양쪽이 각자 대화를 유지. 중요한 결론은 명시적으로 기억에 되써야 갈라지지 않음 |
+| 권한 / permissions | 데스크톱 agent는 데스크톱의 전권을 가짐. **되돌릴 수 없는 동작은 사람에게 돌려줘야 함** |
+
+**가장 사고나기 쉬운 것은 네 번째입니다.** 데스크톱 agent는 파일을 지우고, 스크립트를 돌리고, 설정을 바꿀 수 있습니다. 폰에서 나온 지시가 끝까지 자동으로 통과하면, 이해의 어긋남 한 번이 사고 한 번입니다. **그래서 협업 설계에는 "멈추고 묻는" 단계가 있어야 합니다** — 매번은 아니되, 결과가 큰 동작에는 반드시.
+
+**The fourth one is where things go wrong.**
+
+### 앞 절과의 관계 / How it relates to the previous section
+
+원격 제어는 **사람**이 기계에 닿는 이야기, 이 절은 **agent**가 agent에 닿는 이야기. 둘 다 같은 계층 위에 올라갑니다 — EasyTier가 망을 만들고, SSH가 인증하고, 그 위에서 agent 프로토콜이 돕니다.
+
+Remote control was about **you** reaching devices; this is about **agents** reaching agents.
+
+한 번 구성하면 셋을 동시에 얻습니다: 사람이 로그인하고, agent가 연결되고, 파일이 양방향으로 흐릅니다.
+
+Set it up once and you get all three.
+
+---
 ## 호스트 공존 설계 / Host coexistence design
 
 이 이중 구성의 어려운 점은 '돌리는 것'이 아니라 '돌린 뒤에도 호스트를 평범한 스마트폰으로 쓸 수 있는 것'입니다. 세 가지 공학적 결정:

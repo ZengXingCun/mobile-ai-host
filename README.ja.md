@@ -452,6 +452,232 @@ Then two things: install the CA into the system trust store, and handle certific
 **You specify `target_display`.** The agent does not guess, and does not read any UI you have not pointed it at.
 
 ---
+## 遠隔操作：スマホは持ち歩ける運用端末 / Remote control: the phone as a pocket ops terminal
+
+ここまでは「スマホの中で何ができるか」でした。この節は一歩外へ出ます：**スマホは端末ではなく、自分で運用しているすべての機器への入口になる。**
+
+Everything so far has been about what happens on the phone. This section steps outward: **the phone is the entry point to every machine you run yourself.**
+
+### なぜ先にネットワーク層が要るのか / Why you need a network layer first
+
+自分のルーター、サーバー、NAS を遠隔で管理しようとすると、必ず現実にぶつかります：**同じネットワークにいない。** 家庭回線に固定のグローバルアドレスはまず無く、事業者が多重にアドレス変換することもあり、スマホは日中ずっとセルラーと他人の Wi-Fi を行き来します。
+
+Managing your own router, server or NAS remotely runs into one reality: **they are not on the same network.**
+
+従来の答えはルーターのポート転送ですが、固定アドレスが無ければどこへ転送するのか。そこで**オーバーレイネットワーク**が要ります——別々のネットワークに散った機器を一つの仮想サブネットに引き込み、それぞれに変わらないアドレスを持たせる。
+
+The traditional answer is port forwarding — but with no stable address, forward to what? You need an **overlay network**.
+
+### EasyTier：非集中型のオーバーレイ / EasyTier: decentralised overlay
+
+本稿では [EasyTier](https://github.com/EasyTier/EasyTier)（Rust 実装、**LGPL-3.0**、15k+ star、現在も活発）を使っています。理由は三つ：**中心ノードが無い**——ノード同士が直接穴あけし、通らないときだけ中継；**単一バイナリ**——`easytier-core` 一つで動き、スマホの chroot に置きやすい；**クロスプラットフォーム**——ルーター、サーバー、デスクトップ、スマホが同じプロトコル。
+
+**ライセンス注意**：LGPL-3.0 は自由な利用と改変を許しますが、改変して**再配布**する場合は LGPL に従い対応するソースを提供する必要があります。自分で使う分には影響しません。他人に配る前に条款を読んでください。
+
+本機実測の状態（仮想アドレスはサブネットに伏せ字）：
+
+```sh
+easytier-cli node
+```
+
+| 項目 / Item | 値 / Reading |
+|---|---|
+| 仮想アドレス / virtual IP | `10.144.144.x/24`（既定サブネット） |
+| ホスト名 / hostname | `Chroot` |
+| 対端数 / peers | 8+ |
+| 待受 / listeners | `tcp/udp 11010`、`wg 11011` |
+| NAT 型 / NAT type | `PortRestricted` |
+
+**この端末はクライアントであり、中継候補でもあります。** どのノードも同じポートを待ち受け、先に繋がったものが他を転送します。サーバー／クライアントの役割分担はなく、トポロジ上の距離だけがあります。
+
+**This device is simultaneously a client and a relay candidate.**
+
+設定は `/etc/easytier/config.toml` にあり、意図的に素朴です：
+
+```toml
+instance_name = "<node-name>"
+hostname      = "<node-name>"
+dhcp = false                     # 固定仮想アドレス。DHCP は使わない
+
+[[peer]]
+uri = "tcp://<other-node>:11010"   # 既知の対端を最低一つ。残りは発見に任せる
+```
+
+**なぜ DHCP を切るのか。** 欲しいのは決して変わらないアドレスで、`~/.ssh/config` に書くためのものです。DHCP の払い出しは動き、動くたびに設定を直すことになります。
+
+**Why disable DHCP.** You want an address that never changes.
+
+### 鍵をどこに置き、どう使うか / Where the key lives
+
+オーバーレイは「届く」ことしか解決しません。「入れる」は SSH 鍵で解決します。
+
+The overlay only solves reachability, not authorisation.
+
+```sh
+# 秘密鍵は chroot 内。パーミッションは 600。でないと ssh が使ってくれない
+chmod 600 ~/.ssh/id_ed25519
+
+# 別名で接続。コマンドラインにアドレスを書かない
+ssh <router-alias>
+ssh <server-alias>
+```
+
+`~/.ssh/config` の各別名が仮想アドレスを指します：
+
+```
+Host <router-alias>
+    HostName 10.144.144.<n>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 30
+
+Host <server-alias>
+    HostName 10.144.144.<m>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+**三つの固い規律 / Three hard rules**
+
+1. **秘密鍵は端末から出さない。** chroot の `~/.ssh/`、パーミッション 600。コピーしない、自分に送らない、同期フォルダに置かない。
+2. **アドレスではなく別名で。** 機器やセグメントを変えても `~/.ssh/config` の一行だけで済み、スクリプトも agent の技能も触らずに済みます。
+3. **`from=` を書けるなら書く。** `authorized_keys` で送信元を制限しておけば、鍵を落としても任意の場所から即座に使われることはありません。
+
+1. **The private key never leaves the phone.**
+2. **Aliases, not addresses.**
+3. **Add `from=` where you can.**
+
+### 実際の用途（伏せ字） / What it is actually used for (redacted)
+
+以下はいずれも本機での実用途で、アドレスと機器識別子は伏せてあります：
+
+| 場面 / Scenario | 何をするか / What |
+|---|---|
+| **ルーター設定** | ポート転送の変更、接続状態の確認、サービスの再起動。帰宅もベンダークラウドも不要 |
+| **サーバー運用** | 生存確認、ログ収集、プロセス再起動、パッケージ導入 |
+| **自前サービス** | ゲートウェイ、パネル、定期ジョブ。すべてこの網の中にあり、スマホから直接届く |
+| **端末間のファイル** | `scp` / `rsync` が二つの仮想アドレス間を走り、第三者を経由しない |
+| **CI やバックアップ** | スマホ側の成果物を定期でサーバーへ、あるいはその逆 |
+
+**これが形態にとって重要な理由。** agent が操作できるのはこのスマホだけではなくなります——ルーターに SSH して設定を変え、サーバーでサービスを再起動できる。**スマホは「端末」から「控制面」に変わり**、手元にあるのはポケットサイズの一台だけです。
+
+**Why this matters.** **The phone turns from a terminal into a control plane.**
+
+### 家庭用 NAS / Home NAS
+
+**これは本稿では実測していません。** 同じ方法の自然な延長だから書いてあるだけで、検証済みだからではありません。
+
+**This one is not tested here.**
+
+上の方法で推せば、経路はこうなるはずです：NAS に EasyTier クライアントを入れ → 同じ網に参加 → 固定の仮想アドレスを得る → `ssh` か Web パネルで到達。難しいのは網ではなく **NAS の権限モデル**です。家庭用 NAS の SSH は既定で無効なことが多く、有効にしても管理アカウントに限られるのが普通で、その管理アカウントは自動化に渡すのに向いていません。
+
+If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account**.
+
+### 境界 / Boundaries
+
+- **自分の機器だけを繋ぐ。** この網に入るのは自分のルーター、自分のサーバー。他人の機器を入れず、自分のものでないネットワークを橋渡ししない。
+- **鍵の漏洩は開いた扉。** 定期的に交換し、`authorized_keys` から不要な行を消す。
+- **オーバーレイは安全ではない。** 到達性は解決するが、認証は SSH の仕事で、どちらも「この機械自体に穴が無いか」は解決しません。更新は打ち続けてください。
+- **管理面を公衆に晒さない。** この方式の価値は、**公開ポートを一つも開けずに済む**ことにあります。
+
+- **Your own devices only.**
+- **A leaked key is an open door.**
+- **An overlay is not security.**
+- **Do not expose the management plane publicly.**
+
+---
+## デスクトップ側 agent との協調 / Cooperating with a desktop agent
+
+前節は「スマホが他の機械に届く」話でした。この節はさらに進みます：**両端の agent が互いに話し、一緒に仕事をする。**
+
+The previous section was about the phone reaching other machines. This one goes further: **agents on both ends talk to each other and work together.**
+
+### なぜ分担するのか / Why split, instead of doing it all on one side
+
+スマホは agent を動かせますが、すべてを動かすべきではありません。得意分野が違います：
+
+The phone can run an agent, but it should not run everything.
+
+| 軸 / Dimension | スマホ / Phone | デスクトップ / Desktop |
+|---|---|---|
+| 演算 / compute | 足りるが限界あり。重い処理で熱くなる | 多コア、大容量メモリ、dGPU |
+| 常駐 / uptime | 常に携帯、常にオンライン（身につけている） | スリープする、電源が切れることも |
+| 入力 / input | 寝ながら片手で使える | 机に向かう必要がある |
+| ストレージ / storage | 数百 GB | 数 TB |
+| 得意 / good at | 指示、確認、軽い作業、どこでも | コンパイル、索引、長時間ジョブ、バッチ |
+
+**結論は「どちらが代わるか」ではなく分担です：スマホが判断して命じ、デスクトップが力を出す。**
+
+**The conclusion is a division of labour: the phone decides and instructs, the desktop supplies the muscle.**
+
+### 三つの協調方式 / Three ways to cooperate
+
+| 方式 / Mode | 経路 / Link | 向く場面 / Use when |
+|---|---|---|
+| **SSH 直結** | スマホから SSH してコマンド実行 | 単発の作業、対話不要 |
+| **agent 同士** | スマホの agent が遠隔操作プロトコルでデスクトップの DSH を動かす | 往復確認が必要、複数ターン |
+| **二 agent のリレー** | スマホが分割 → デスクトップが実行 → 結果が戻る | 長時間ジョブ、夜間実行 |
+
+**二つ目が要です。** デスクトップで DSH を一つ動かし、スマホから遠隔操作で繋ぐ——メッセージを送り、返信を読み、状態を見る。手元で操作するのと変わりません。あなたはベッドでスマホを触っていて、実際に働いているのはデスクトップの十数コアです。
+
+**The second one is the crux.**
+
+### 実際の使い方 / One real pattern
+
+```
+あなた（寝ながら、スマホ）：「この画像群を内容で分類して、重複を洗い出して」
+  ↓
+スマホ agent：まず枚数を確認 → 800 枚、ここでやると長い
+  ↓
+スマホ agent → デスクトップ agent：「<パス> に 800 枚。内容でクラスタリングし、重複リストを出して」
+  ↓
+デスクトップ agent：20 分実行、進捗を分割で返す
+  ↓
+スマホ agent：結果を受け取り、一覧にまとめて渡す
+  ↓
+あなた：「3・7・12 組は残す。他は削除」
+  ↓
+スマホ agent → デスクトップ agent：実行、受領
+```
+
+**あなたが判断したのは全体で二回だけ。** 間の 20 分は寝ていたか、動画を見ていたか。**これが「モデルを蹬る」の実際の意味です——あなたが力を出すのではなく、タスクが走り、あなたは要所で頷くだけ。**
+
+**You made two judgments in the whole loop.**
+
+### 記憶もついてくる / Memory follows you
+
+副産物として価値があるのは：**スマホ側の記憶層に「前回デスクトップが何をしたか」が残る**こと。翌日スマホで「昨日の分類終わった？」と聞けば答えられます。結果はすでに記憶に書かれているからです。
+
+A valuable side effect: **the phone's memory tier holds "what the desktop did last time".**
+
+だからこそ記憶層はモデル選択より重要です：**モデルを替えても連続性は壊れないが、記憶が切れると全部切れる。**
+
+**Swapping models does not break continuity; breaking memory breaks everything.**
+
+### 代償と境界 / Costs and boundaries
+
+| 項目 / Item | 説明 / Note |
+|---|---|
+| 回線品質 / link quality | 両端がオンラインであること。デスクトップがスリープすると届かない |
+| 遅延 / latency | 網を跨ぐと一往復に数百 ms〜数秒。ミリ秒単位の対話には向かない |
+| 文脈の二重化 / doubled context | 両側が各自で会話を持つ。重要な結論は明示的に記憶へ書き戻さないと分岐する |
+| 権限 / permissions | デスクトップ側 agent はデスクトップの全権限を持つ。**不可逆な操作は人へ返す** |
+
+**最も事故りやすいのは四つ目です。** デスクトップ agent はファイルを消せ、スクリプトを走らせ、設定を変えられます。スマホから出た指示が最後まで自動で通れば、理解のずれ一回が事故一回です。**だから協調設計には「止まって聞く」段階が要ります**——毎回ではなく、結果が大きい操作には必ず。
+
+**The fourth one is where things go wrong.**
+
+### 前節との関係 / How it relates to the previous section
+
+遠隔操作は**人**が機器に届く話、この節は **agent** が agent に届く話。どちらも同じ層に乗ります——EasyTier が網を作り、SSH が認証し、その上で agent プロトコルが走る。
+
+Remote control was about **you** reaching devices; this is about **agents** reaching agents.
+
+一度組めば三つ同時に手に入ります：人がログインでき、agent が繋がり、ファイルが双方向に流れる。
+
+Set it up once and you get all three.
+
+---
 ## ホストとの共存設計 / Host coexistence design
 
 この二重構成の難所は「動かすこと」ではなく、「動かした後もホスト側を普通のスマホとして使えること」です。三つの工学的判断：

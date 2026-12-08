@@ -357,6 +357,187 @@ Then two things: install the CA into the system trust store (Android 7+ ignores 
 **You specify `target_display`.** The agent does not guess which screen is the target, and does not read any UI you have not pointed it at. This is enforced in the implementation, not suggested.
 
 ---
+## Remote control: the phone as a pocket ops terminal
+
+Everything so far has been about what happens on the phone. This section steps outward: **the phone is no longer just a terminal — it is the entry point to every machine you run yourself.**
+
+### Why you need a network layer first
+
+Managing your own router, server or NAS remotely runs into one reality: **they are not on the same network.** Home broadband rarely has a stable public address, carriers often nest address translation, and the phone hops between cellular and other people's Wi-Fi all day.
+
+The traditional answer is port forwarding on the router — but with no stable address, forward to what? What you need is an **overlay network**: pull devices scattered across different networks into one virtual subnet, each with a fixed address that does not change.
+
+### EasyTier: decentralised overlay
+
+This setup uses [EasyTier](https://github.com/EasyTier/EasyTier) (Rust, **LGPL-3.0**, 15k+ stars, actively maintained). Three reasons: **no central node** — peers punch through directly and fall back to a relay only when they cannot; **a single binary** — `easytier-core` is one file, easy to drop into a phone chroot; **cross-platform** — routers, servers, desktops and phones all speak the same protocol.
+
+**License note**: LGPL-3.0 lets you use and modify freely, but if you **redistribute** a modified build you must provide the corresponding source under LGPL. Personal use is unaffected; read the terms before shipping it to others.
+
+Measured state on this device (virtual addresses masked to the subnet):
+
+```sh
+easytier-cli node
+```
+
+| Item | Reading |
+|---|---|
+| virtual IP | `10.144.144.x/24` (default subnet) |
+| hostname | `Chroot` |
+| peers | 8+ |
+| listeners | `tcp/udp 11010`, `wg 11011` |
+| NAT type | `PortRestricted` |
+
+**This device is simultaneously a client and a relay candidate.** Every node listens on the same ports; whoever connects first forwards for the rest. There is no server/client role split, only topological distance.
+
+The config lives at `/etc/easytier/config.toml` and is deliberately plain:
+
+```toml
+instance_name = "<node-name>"
+hostname      = "<node-name>"
+dhcp = false                     # fixed virtual address, not DHCP
+
+[[peer]]
+uri = "tcp://<other-node>:11010"   # at least one known peer; the rest are discovered
+```
+
+**Why disable DHCP.** You want an address that never changes, so it can live in `~/.ssh/config`. DHCP-assigned addresses move, and every move means editing config.
+
+### Where the key lives, how it is used
+
+The overlay only solves reachability, not authorisation. Entry is via SSH keys:
+
+```sh
+# private key inside the chroot, mode must be 600 or ssh refuses to use it
+chmod 600 ~/.ssh/id_ed25519
+
+# connect by alias, never put the address on the command line
+ssh <router-alias>
+ssh <server-alias>
+```
+
+Each alias in `~/.ssh/config` pins to the virtual address:
+
+```
+Host <router-alias>
+    HostName 10.144.144.<n>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 30
+
+Host <server-alias>
+    HostName 10.144.144.<m>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+**Three hard rules**
+
+1. **The private key never leaves the phone.** It sits in the chroot's `~/.ssh/` at mode 600 — not copied, not mailed to yourself, not in any sync folder.
+2. **Aliases, not addresses.** Moving a device or a subnet is a one-line change in `~/.ssh/config`; scripts and agent skills stay untouched.
+3. **Add `from=` where you can.** Restrict the source address in `authorized_keys` so a lost key is not immediately usable from anywhere.
+
+### What it is actually used for (redacted)
+
+Each of these is a real use on this device, with addresses and identifiers masked:
+
+| Scenario | What |
+|---|---|
+| **Router config** | change forwards, inspect connection state, restart a service — no trip home, no vendor cloud |
+| **Server ops** | check liveness, pull logs, restart a process, install a package |
+| **Self-hosted services** | gateways, panels, scheduled jobs — all on this mesh, reachable from the phone |
+| **Cross-device files** | `scp` / `rsync` between two virtual addresses, no third party in the path |
+| **CI or backups** | push artefacts from the phone to the server on a timer, or the reverse |
+
+**Why this matters for the form factor.** The agent no longer operates just this phone — it can SSH to the router to change config, to the server to restart a service. **The phone turns from a terminal into a control plane**, and what you carry is one pocket-sized device.
+
+### Home NAS
+
+**This one is not tested here.** It appears because it is the natural extension of the same method, not because it has been verified.
+
+Following the method above, the path should be: install the EasyTier client on the NAS, join the same mesh, get a fixed virtual address, reach it by `ssh` or a web panel. The hard part is not the overlay but **the NAS permission model**: most consumer NAS SSH is disabled by default, and when enabled it is usually limited to the admin account — which is rarely the right account to hand to automation.
+
+If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account** — create a separate one with read-only or directory-scoped access.
+
+### Boundaries
+
+- **Your own devices only.** This mesh should contain your router, your server. Do not add other people's machines, and do not bridge networks you do not own.
+- **A leaked key is an open door.** Rotate periodically; prune stale entries from `authorized_keys`.
+- **An overlay is not security.** It solves reachability; SSH solves authentication; neither fixes "this box has unpatched holes". Keep patching.
+- **Do not expose the management plane publicly.** The whole point here is that **you do not need to open any public port.**
+
+---
+## Cooperating with a desktop agent
+
+The previous section was about the phone reaching other machines. This one goes further: **agents on both ends talk to each other and work together.**
+
+### Why split, instead of doing it all on one side
+
+The phone can run an agent, but it should not run everything. Each side is good at different things:
+
+| Dimension | Phone | Desktop |
+|---|---|---|
+| compute | adequate but limited; heavy jobs heat it up | many cores, large RAM, discrete GPU |
+| uptime | always with you, always on (against your body) | sleeps, may be powered off |
+| input | usable lying down, one-handed | needs you at a desk |
+| storage | hundreds of GB | several TB |
+| good at | directing, confirming, light tasks, anywhere | compiling, indexing, long jobs, batch work |
+
+**The conclusion is not "one replaces the other" but a division of labour: the phone decides and instructs, the desktop supplies the muscle.**
+
+### Three ways to cooperate
+
+| Mode | Link | Use when |
+|---|---|---|
+| **SSH direct** | phone SSHes into the desktop and runs commands | one-shot tasks, no dialogue needed |
+| **agent to agent** | the phone's agent drives a desktop DSH over a remote-control protocol | back-and-forth confirmation, multi-turn work |
+| **relay between two agents** | phone agent splits the task → desktop agent executes → results come back | long jobs, overnight runs |
+
+**The second one is the crux.** Run a DSH instance on the desktop, connect to it from the phone over a remote-control channel — send messages, read replies, check state, with no difference from operating locally. You are lying in bed on the phone; the work runs on the desktop's dozen cores.
+
+### One real pattern
+
+```
+You (lying down, phone): "sort these images by content, flag the duplicates"
+  ↓
+Phone agent: count first → 800 images, too slow to run here
+  ↓
+Phone agent → desktop agent: "800 images at <path>, cluster by content, output a duplicate list"
+  ↓
+Desktop agent: runs 20 minutes, reports progress in batches
+  ↓
+Phone agent: collects results, assembles a list for you
+  ↓
+You: "keep groups 3, 7, 12; delete the rest"
+  ↓
+Phone agent → desktop agent: execute, receipt
+```
+
+**You made two judgments in the whole loop.** The twenty minutes in between you were asleep, or watching videos. **That is what "kicking the model along" actually means — not you exerting effort, but the task running while you nod at the key points.**
+
+### Memory follows you
+
+A valuable side effect: **the phone's memory tier holds "what the desktop did last time".** Ask the next day whether yesterday's classification finished, and it answers — the result is already in memory.
+
+Which is why memory matters more than model choice: **swapping models does not break continuity; breaking memory breaks everything.**
+
+### Costs and boundaries
+
+| Item | Note |
+|---|---|
+| link quality | both ends must be online; a sleeping desktop is unreachable until woken |
+| latency | across networks, each turn costs hundreds of ms to seconds — not for millisecond interaction |
+| doubled context | both sides keep their own session; important conclusions must be written back to memory explicitly or they diverge |
+| permissions | the desktop agent has full desktop rights — **consequential actions must stop for human confirmation** |
+
+**The fourth one is where things go wrong.** A desktop agent can delete files, run scripts, change config. If a phone-side instruction executes end-to-end unattended, one misunderstanding is one incident. **So the design must include a "stop and ask" step** — not every time, but for anything consequential.
+
+### How it relates to the previous section
+
+Remote control was about **you** reaching devices; this is about **agents** reaching agents. Both ride the same layer: EasyTier provides the network, SSH provides authentication, and the agent protocol runs on top.
+
+Set it up once and you get all three: you can log in, agents can connect, files move both ways.
+
+---
 ## Host coexistence design
 
 The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:

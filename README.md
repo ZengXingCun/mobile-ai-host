@@ -472,6 +472,256 @@ Main-screen game + target app on the virtual display + Frida + capture is not fr
 **You specify `target_display`.** The agent does not guess which screen is the target, and does not read any UI you have not pointed it at. This is enforced in the implementation, not suggested.
 
 ---
+## 远程控制：手机就是随身的运维终端 / Remote control: the phone as a pocket ops terminal
+
+前面讲的都是「手机上做什么」。这一节往外走一步：**手机不再只是终端，它是你所有自建设备的入口。**
+
+Everything so far has been about what happens on the phone. This section steps outward: **the phone is no longer just a terminal — it is the entry point to every machine you run yourself.**
+
+### 为什么需要一层组网 / Why you need a network layer first
+
+要远程管理自己的路由器、服务器、NAS，绕不开一个现实：**它们不在同一个网络里。** 家里的宽带没有固定公网地址，运营商还可能做多层地址转换；手机又常年在外面的蜂窝网和别人的 Wi-Fi 之间跳。
+
+Managing your own router, server or NAS remotely runs into one reality: **they are not on the same network.** Home broadband rarely has a stable public address, carriers often nest address translation, and the phone hops between cellular and other people's Wi-Fi all day.
+
+传统做法是在路由器上做端口映射——但你没有固定地址，映射到哪去？所以需要一层**覆盖网络**：把散落在不同网络里的设备，拉到同一个虚拟网段里，各自有一个固定不变的地址。
+
+The traditional answer is port forwarding on the router — but with no stable address, forward to what? What you need is an **overlay network**: pull devices scattered across different networks into one virtual subnet, each with a fixed address that does not change.
+
+### EasyTier：去中心化组网 / EasyTier: decentralised overlay
+
+本文用的是 [EasyTier](https://github.com/EasyTier/EasyTier)（Rust 实现，**LGPL-3.0**，15k+ star，近期仍在活跃更新）。选它的理由有三条：**没有中心节点**——节点之间直连打洞，打不通才走中继，不存在「服务商关掉就全网瘫痪」；**单二进制**——`easytier-core` 一个文件就能跑，适合塞进手机 chroot；**跨平台**——路由器、服务器、桌面、手机是同一套协议。
+
+**许可提醒**：LGPL-3.0 允许你自由使用和修改，但如果修改后**再分发**，需要按 LGPL 提供相应源码。自己用不受影响；打包分发给别人前先读一遍条款。
+
+This setup uses [EasyTier](https://github.com/EasyTier/EasyTier) (Rust, Apache-2.0). The reason is **no central node**: peers punch through directly and fall back to a relay only when they cannot, so there is no "provider shuts down and the whole mesh dies".
+
+本机实测的组网状态（虚拟地址已脱敏为网段）：
+
+Measured state on this device (virtual addresses masked to the subnet):
+
+```sh
+easytier-cli node
+```
+
+| 项 / Item | 读数 / Reading |
+|---|---|
+| 虚拟地址 / virtual IP | `10.144.144.x/24`（默认网段 / default subnet） |
+| 主机名 / hostname | `Chroot` |
+| 对端数量 / peers | 8+ |
+| 监听 / listeners | `tcp/udp 11010`、`wg 11011` |
+| 打洞类型 / NAT type | `PortRestricted` |
+
+**这台设备同时是客户端和中继候选。** 每个节点都监听同一组端口，谁先连上谁就承担转发——没有「服务器」和「客户端」的角色划分，只有拓扑上的远近。
+
+**This device is simultaneously a client and a relay candidate.** Every node listens on the same ports; whoever connects first forwards for the rest. There is no server/client role split, only topological distance.
+
+配置文件在 `/etc/easytier/config.toml`，结构很简单：
+
+The config lives at `/etc/easytier/config.toml` and is deliberately plain:
+
+```toml
+instance_name = "<node-name>"
+hostname      = "<node-name>"
+dhcp = false                     # 用固定虚拟地址，不用 DHCP 分配
+
+[[peer]]
+uri = "tcp://<other-node>:11010"   # 至少一个已知对端，其余靠发现
+```
+
+**为什么关掉 DHCP。** 你要的是一个永远不变的地址，用来写进 `~/.ssh/config`。DHCP 分出来的地址会变，每次变都要改配置。
+
+**Why disable DHCP.** You want an address that never changes, so it can live in `~/.ssh/config`. DHCP-assigned addresses move, and every move means editing config.
+
+### 私钥放在哪里、怎么用 / Where the key lives, how it is used
+
+组网只解决「能通」，不解决「能进」。进入靠 SSH 密钥：
+
+The overlay only solves reachability, not authorisation. Entry is via SSH keys:
+
+```sh
+# 私钥放在 chroot 内，权限必须 600，否则 ssh 直接拒绝使用
+chmod 600 ~/.ssh/id_ed25519
+
+# 按别名连，不在命令行里写地址
+ssh <router-alias>
+ssh <server-alias>
+```
+
+`~/.ssh/config` 里每个别名固定指向虚拟地址：
+
+Each alias in `~/.ssh/config` pins to the virtual address:
+
+```
+Host <router-alias>
+    HostName 10.144.144.<n>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 30
+
+Host <server-alias>
+    HostName 10.144.144.<m>
+    User <user>
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+**三条硬规矩 / Three hard rules**
+
+1. **私钥不出手机。** 它躺在 chroot 的 `~/.ssh/` 里，权限 600。不复制到别处、不发给自己、不进任何同步目录。
+2. **用别名，不写地址。** 换设备、换网段只改 `~/.ssh/config` 一处，脚本和 agent 的技能都不用动。
+3. **能加 `from=` 就加。** `authorized_keys` 里限制来源地址，私钥万一丢了也不至于被任意来源直接用。
+
+1. **The private key never leaves the phone.** It sits in the chroot's `~/.ssh/` at mode 600 — not copied, not mailed to yourself, not in any sync folder.
+2. **Aliases, not addresses.** Moving a device or a subnet is a one-line change in `~/.ssh/config`; scripts and agent skills stay untouched.
+3. **Add `from=` where you can.** Restrict the source address in `authorized_keys` so a lost key is not immediately usable from anywhere.
+
+### 实际用到的场景（脱敏） / What it is actually used for (redacted)
+
+下面每条都是本机的真实用途，地址与设备标识已脱敏：
+
+Each of these is a real use on this device, with addresses and identifiers masked:
+
+| 场景 / Scenario | 做什么 / What |
+|---|---|
+| **路由器配置** | 改端口转发、看连接状态、重启某个服务；不用回家，也不用开厂商云 |
+| **服务器运维** | 看服务是否活着、拉日志、重启进程、装个包 |
+| **自建服务** | 网关、面板、定时任务，都在这张网里，从手机直接访问 |
+| **跨设备文件** | `scp` / `rsync` 在两个虚拟地址之间走，不经过任何第三方 |
+| **CI 或备份** | 定时把手机上的产物推到服务器，或者反过来 |
+
+| **Router config** | change forwards, inspect connection state, restart a service — no trip home, no vendor cloud |
+| **Server ops** | check liveness, pull logs, restart a process, install a package |
+| **Self-hosted services** | gateways, panels, scheduled jobs — all on this mesh, reachable from the phone |
+| **Cross-device files** | `scp` / `rsync` between two virtual addresses, no third party in the path |
+| **CI or backups** | push artefacts from the phone to the server on a timer, or the reverse |
+
+**为什么这件事对这套形态意义重大。** 因为 agent 现在能操作的不只是这台手机——它能 SSH 到路由器改配置、到服务器重启服务。**手机从「终端」变成了「控制面」**，而你手上只有一个能装进口袋的东西。
+
+**Why this matters for the form factor.** The agent no longer operates just this phone — it can SSH to the router to change config, to the server to restart a service. **The phone turns from a terminal into a control plane**, and what you carry is one pocket-sized device.
+
+### 家庭 NAS / Home NAS
+
+**这一项本文没有实测。** 写在这里是因为它是同一套方法的自然延伸，不是因为它被验证过。
+
+**This one is not tested here.** It appears because it is the natural extension of the same method, not because it has been verified.
+
+按前几节的方法推，路径应该是：NAS 上装 EasyTier 客户端 → 加入同一张网 → 拿到固定虚拟地址 → 手机用 `ssh` 或 Web 面板访问。难点不在组网，在**NAS 的权限模型**：多数家用 NAS 的 SSH 默认关闭，开启后也常限制到管理账号，而管理账号通常不适合给自动化用。
+
+Following the method above, the path should be: install the EasyTier client on the NAS, join the same mesh, get a fixed virtual address, reach it by `ssh` or a web panel. The hard part is not the overlay but **the NAS permission model**: most consumer NAS SSH is disabled by default, and when enabled it is usually limited to the admin account — which is rarely the right account to hand to automation.
+
+如果你要试：**先在备用设备或虚拟机里验证完再碰生产 NAS**，并且**不要给 agent 管理账号**，另建一个只读或限定目录的账号。
+
+If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account** — create a separate one with read-only or directory-scoped access.
+
+### 边界 / Boundaries
+
+- **只连你自己的设备。** 这张网里应该是你的路由器、你的服务器。不要往里加别人的东西，也不要连不属于你的网络。
+- **私钥泄露等于门开着。** 定期轮换，`authorized_keys` 里删掉不再用的。
+- **组网不等于安全。** 覆盖网络解决可达性，SSH 解决认证，但两者都不解决「这台机器本身有没有漏洞」。补丁该打还是要打。
+- **别把管理面暴露成公网服务。** 这套方案的价值恰恰在于**不需要**开任何公网端口。
+
+- **Your own devices only.** This mesh should contain your router, your server. Do not add other people's machines, and do not bridge networks you do not own.
+- **A leaked key is an open door.** Rotate periodically; prune stale entries from `authorized_keys`.
+- **An overlay is not security.** It solves reachability; SSH solves authentication; neither fixes "this box has unpatched holes". Keep patching.
+- **Do not expose the management plane publicly.** The whole point here is that **you do not need to open any public port.**
+
+---
+## 和桌面端 agent 协同：躺床上蹬模型 / Cooperating with a desktop agent
+
+上一节是「手机能碰到别的机器」。这一节更进一步：**两边的 agent 互相说话，一起干活。**
+
+The previous section was about the phone reaching other machines. This one goes further: **agents on both ends talk to each other and work together.**
+
+### 为什么要协同，而不是全放一边 / Why split, instead of doing it all on one side
+
+手机能跑 agent，但不该跑所有东西。两边各有所长：
+
+The phone can run an agent, but it should not run everything. Each side is good at different things:
+
+| 维度 / Dimension | 手机 / Phone | 桌面 / Desktop |
+|---|---|---|
+| 算力 / compute | 够用但有限，重活会烫 | 多核、大内存、独显 |
+| 常驻 / uptime | 随身，永远在线（贴着身） | 待机耗电，可能关机 |
+| 输入 / input | 躺着能用，单手可操作 | 需要坐到桌前 |
+| 存储 / storage | 几百 GB | 几个 TB |
+| 适合 / good at | 指挥、确认、轻量任务、随时看 | 编译、索引、长任务、批量处理 |
+
+**结论不是「谁替代谁」，而是各干各的：手机负责判断和下令，桌面负责出力气。**
+
+**The conclusion is not "one replaces the other" but a division of labour: the phone decides and instructs, the desktop supplies the muscle.**
+
+### 三种协同方式 / Three ways to cooperate
+
+| 方式 / Mode | 链路 / Link | 适合 / Use when |
+|---|---|---|
+| **SSH 直连** | 手机 SSH 到桌面，跑命令 | 一次性任务、不需要对话 |
+| **agent 到 agent** | 手机 agent 通过远程控制协议驱动桌面 DSH | 需要来回确认、多轮任务 |
+| **双 agent 接力** | 手机 agent 拆任务 → 桌面 agent 执行 → 结果回传 | 长任务、夜间跑 |
+
+| **SSH direct** | phone SSHes into the desktop and runs commands | one-shot tasks, no dialogue needed |
+| **agent to agent** | the phone's agent drives a desktop DSH over a remote-control protocol | back-and-forth confirmation, multi-turn work |
+| **relay between two agents** | phone agent splits the task → desktop agent executes → results come back | long jobs, overnight runs |
+
+**第二种是这套形态的关键。** 桌面端跑一个 DSH 实例出来，手机端通过远程控制连过去——发消息、读回复、看状态，和在本机操作没有区别。这时候你躺在床上用手机，实际执行的是桌面的十几核。
+
+**The second one is the crux.** Run a DSH instance on the desktop, connect to it from the phone over a remote-control channel — send messages, read replies, check state, with no difference from operating locally. You are lying in bed on the phone; the work runs on the desktop's dozen cores.
+
+### 一个真实的用法 / One real pattern
+
+```
+你（躺着，手机）：「把这批图片按内容分类，重复的挑出来」
+  ↓
+手机 agent：先看有多少张 → 800 张，手机上跑要很久
+  ↓
+手机 agent → 桌面 agent：「800 张图在 <路径>，按内容聚类，输出重复清单」
+  ↓
+桌面 agent：跑 20 分钟，分批返回进度
+  ↓
+手机 agent：收结果，整理成一份清单发给你
+  ↓
+你：「第 3、7、12 组留着，其余删掉」
+  ↓
+手机 agent → 桌面 agent：执行删除，回执
+```
+
+**全程你只做了两次判断。** 中间那 20 分钟你在睡觉，或者在刷视频。**这才是「蹬模型」的实际含义——不是你在用力，是任务在跑，你只在关键节点点头。**
+
+**You made two judgments in the whole loop.** The twenty minutes in between you were asleep, or watching videos. **That is what "kicking the model along" actually means — not you exerting effort, but the task running while you nod at the key points.**
+
+### 会话记忆也跟着走 / Memory follows you
+
+协同的一个副作用很有价值：**手机端的记忆层里存着「上次桌面做了什么」**。第二天你在手机上问「昨天那个分类跑完了吗」，它答得出来，因为结果已经写进记忆。
+
+A valuable side effect: **the phone's memory tier holds "what the desktop did last time".** Ask the next day whether yesterday's classification finished, and it answers — the result is already in memory.
+
+这也是为什么记忆层比模型选择更重要（见前文）：**模型换了不影响连续性，记忆断了就全断了。**
+
+Which is why memory matters more than model choice: **swapping models does not break continuity; breaking memory breaks everything.**
+
+### 代价与边界 / Costs and boundaries
+
+| 项 / Item | 说明 / Note |
+|---|---|
+| 链路质量 / link quality | 两边都要在线；桌面休眠了就连不上，得先唤醒 |
+| 延迟 / latency | 跨网时每轮对话有几百毫秒到几秒，不适合毫秒级交互 |
+| 双份上下文 / doubled context | 两边各自维护会话，重要结论要显式写回记忆，否则会分叉 |
+| 权限 / permissions | 桌面端的 agent 有桌面的全部权限，**确认动作要留给人** |
+
+**最容易出问题的是第四项。** 桌面 agent 能删文件、能跑脚本、能改配置。手机端发出的指令如果一路自动执行到底，一个理解偏差就是一次事故。**所以协同设计里必须有一个「停下来问」的环节**——不是每次，但关键动作必须有。
+
+**The fourth one is where things go wrong.** A desktop agent can delete files, run scripts, change config. If a phone-side instruction executes end-to-end unattended, one misunderstanding is one incident. **So the design must include a "stop and ask" step** — not every time, but for anything consequential.
+
+### 和上一节的关系 / How it relates to the previous section
+
+远程控制讲的是**人**够得着设备；这一节讲的是**agent** 够得着 agent。两者用的是同一层网络——EasyTier 打通网络，SSH 负责认证，agent 协议跑在上面。
+
+Remote control was about **you** reaching devices; this is about **agents** reaching agents. Both ride the same layer: EasyTier provides the network, SSH provides authentication, and the agent protocol runs on top.
+
+所以搭一次，三样都有：人能登进去、agent 能连过去、文件能互相传。
+
+Set it up once and you get all three: you can log in, agents can connect, files move both ways.
+
+---
 ## 宿主共存设计 / Host coexistence design
 
 双重形态的难点不是「跑起来」，而是「跑起来之后宿主侧还能当普通手机用」。三项工程决策：

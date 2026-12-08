@@ -15,6 +15,48 @@ This repository documents the architecture and criteria of this self-built setup
 
 ---
 
+## 目次 / Contents
+
+### 一 · これは何か / What it is
+
+| # | Section | In one line |
+|---|---|---|
+| 1 | [「本物の AI スマホ」とは](#本物の-ai-スマホとは--what-makes-a-phone-a-real-ai-phone) | 四つの検証可能な基準 |
+| 2 | [アーキテクチャ](#アーキテクチャ--architecture) | 全構成要素を一枚で |
+| 3 | [主要な設計判断](#主要な設計判断--key-design-decisions) | なぜその選択か |
+| 4 | [この構成でできること](#この構成でできること--what-this-form-factor-can-do) | できることの一覧 |
+
+### 二 · 何ができるか / What you do with it
+
+| # | Section | In one line |
+|---|---|---|
+| 5 | [仮想ディスプレイ：出前を頼む](#仮想ディスプレイあなたは動画ai-は副画面で出前を頼む--the-virtual-display-you-watch-videos-it-orders-food) | あなたは動画、AI は副画面で |
+| 6 | [仮想画面をデバッグ用サンドボックスに](#仮想画面をデバッグ用サンドボックスにする--the-virtual-display-as-a-debug-sandbox) | メイン画面を占領しないデバッグ |
+| 7 | [遠隔操作](#遠隔操作スマホは持ち歩ける運用端末--remote-control-the-phone-as-a-pocket-ops-terminal) | ルーター・サーバー・NAS |
+| 8 | [デスクトップ側 agent との協調](#デスクトップ側-agent-との協調--cooperating-with-a-desktop-agent) | ベッドから動かす |
+
+### 三 · どう組むか / How to build it
+
+| # | Section | In one line |
+|---|---|---|
+| 9 | [ホストとの共存設計](#ホストとの共存設計--host-coexistence-design) | 日常機にするために |
+| 10 | [実測した消費電力](#実測した消費電力--measured-power-profile) | 場面ごとの電流 |
+| 11 | [コスト（正直に）](#コスト正直に-the-costs-honest) | 正直な側面 |
+| 12 | [組立手順](#組立手順--build-walkthrough) | 八段階の骨組み |
+| 13 | [完全な導入手順](#完全な導入手順--full-deployment-walkthrough) | 検証コマンド付きのゼロから一 |
+| 14 | [組立手順の詳細](#組立手順の詳細--build-notes) | 各段階で詰まる場所 |
+
+### 四 · 参考 / Reference
+
+| # | Section | In one line |
+|---|---|---|
+| 15 | [FAQ](#faq) | よくある三つの質問 |
+| 16 | [実測の証拠](#実測の証拠--live-evidence) | 本機の実測値 |
+| 17 | [リンクと共有について](#リンクと共有について--on-links-and-sharing) | リンクを控えめにする理由 |
+| 18 | [連絡先](#連絡先--contact) | Issues 優先 |
+
+---
+
 ## 「本物の AI スマホ」とは / What makes a phone a *real* AI phone?
 
 宣伝文句ではなく、検証可能な四つの基準で判断します。
@@ -37,35 +79,59 @@ The phone documented here passes all four.
 ## アーキテクチャ / Architecture
 
 ```
-┌─────────────────────────────────────────────┐
-│              Android（root 化）              │
-│  ┌───────────────────────────────────────┐  │
-│  │         Ubuntu chroot (ARM64)         │  │
-│  │                                       │  │
-│  │  ┌─────────┐   ┌──────────────────┐  │  │
-│  │  │ エージェント│──▶│ ツール層        │  │  │
-│  │  │ 実行環境  │   │ (MCP など)      │  │  │
-│  │  └────┬────┘   └──────────────────┘  │  │
-│  │       │                                │  │
-│  │  ┌────▼────┐   ┌──────────────────┐  │  │
-│  │  │ 三層記憶  │◀──│ ローカルモデル   │  │  │
-│  │  │ Memory  │   │ ゲートウェイ     │  │  │
-│  │  └─────────┘   └──────────────────┘  │  │
-│  │                                       │  │
-│  │  ツールチェーン: Ghidra · jadx · …     │  │
-│  └───────────────────────────────────────┘  │
-└─────────────────────────────────────────────┘
+                          你 / You
+              主屏日常使用 · 快捷磁贴 · 状态胶囊
+                            │
+                            ▼
+┌───────────────────────────────────────────────────────┐
+│                Android (rooted)                       │
+│                                                       │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
+│  service.d + 看门狗     ← chroot 与服务的存活          │
+│                                                       │
+│  ┌─────────────────────────────────────────────────┐  │
+│  │            Ubuntu chroot (ARM64)                │  │
+│  │                                                 │  │
+│  │  DSH Web :3080                                  │  │
+│  │   ├─ 感知 Perception: 控件树 → OCR → 视觉模型     │  │
+│  │   ├─ 记忆 Memory: 运行时 / 文档 / 长期            │  │
+│  │   └─ 工具链 Toolchain: Ghidra·jadx·frida·mitmproxy│  │
+│  └─────────────────────────────────────────────────┘  │
+└───────────────┬───────────────────────────┬───────────┘
+                │                           │
+       EasyTier 覆盖网络                 模型 API
+       (10.144.144.0/24)                    │
+                │                           ▼
+    ┌───────────┼───────────┐        ┌──────────────┐
+    │           │           │        │ 模型源 / LLM │
+┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
+│ 路由器 │  │ 服务器   │  │桌面 DSH │
+│ router│  │ server  │  │ desktop │
+└───────┘  └────┬────┘  └─────────┘
+                │
+           ┌────▼────┐
+           │   NAS   │
+           │（未実測）│
+           └─────────┘
 ```
 
 ### 層の責務 / Layer responsibilities
 
 | 層 / Layer | 構成要素 / Components | 役割 / What it does |
 |---|---|---|
-| ホスト / Host | root 化 Android・カーネルレベルの root | シェルとシステムコール / shell and syscalls |
+| 接続層 / Access | メイン画面 + クイック設定タイル + 状態カプセル | あなたが見て入る窓口 / what you see and enter through |
+| ホスト / Host | root 化 Android + カーネル root + 仮想画面 | シェル、システムコール、独立した副画面 / shell, syscalls, isolated secondary display |
 | OS | Ubuntu chroot（本物の chroot、proot ではない） | 完全な Linux ユーザーランド / full Linux userspace |
-| エージェント / Agent | 実行環境 + ツール呼び出しプロトコル | 計画・実行・検証 / plan, execute, verify |
-| 記憶 / Memory | 三層：実行時注入 → 文書 → 長期ストア | セッションを跨ぐ連続性 / cross-session continuity |
+| エージェント / Agent | 実行環境 + ツール呼び出し + 知覚スタック | 計画・実行・検証・画面を見る / plan, execute, verify, see the UI |
+| 記憶 / Memory | 三層：実行時注入 → 文書 → 長期 | セッションを跨ぐ連続性 / cross-session continuity |
+| ネットワーク / Network | **EasyTier オーバーレイ** | 散らばった自前機器を一つの固定セグメントへ / pull your devices into one fixed subnet |
+| 遠隔 / Remote | ルーター・サーバー・デスクトップ DSH・NAS | 管理され、呼ばれ、協調する相手 / managed, invoked, cooperated with |
 | モデル / Models | ローカル集約ゲートウェイ、複数系統 | モデルの自由と切り替え / model freedom, swappable |
+
+**ネットワーク層の位置に注意。** それはスマホの中の一層ではなく、**スマホが外へ伸ばす腕**です。無ければ高性能な単機、あれば制御面になります。
+
+**Note where the network layer sits.** It is not a layer inside the phone — it is **the arm the phone extends outward**.
 
 ---
 
@@ -91,6 +157,18 @@ The phone documented here passes all four.
 The model gateway started dropping streams. The AI traced the root cause: an upstream SSE error code was not mapped to the "soft rate limit" category, so the retry logic never rotated data sources. It located the source line, wrote a patch, rebuilt, and verified. No human in the loop.
 
 ---
+
+### なぜポート転送ではなくオーバーレイなのか / Why an overlay, not port forwarding
+
+従来の遠隔管理はルーターでポートを開け、公衆トラフィックを内側へ導きます。家庭回線では三つの難点があります：**固定のグローバルアドレスが無い**、**事業者が多重にアドレス変換する**、**ポートを開けるたびに露出面が増える**。
+
+オーバーレイは三つを同時に消します：各機器が**決して変わらない仮想アドレス**を持ち、公開ポートは不要、ノード同士は直接穴あけし、通らないときだけ中継します。代償はソフトが一つ増え設定が一つ増えること。買うのは「どのネットワークにいても住所はこれ」です。
+
+### なぜ一台で端末と制御器を兼ねられるのか / Why one phone can be both terminal and controller
+
+分担が**遅延要件**で切られているからです。手元の判断は秒単位（払うか、この結果は正しいか）、重い作業は分〜時間単位（コンパイル、分類、スキャン）。前者は手元に、後者は網上のどの機械でも構いません。
+
+だからこそ図の「あなた」はあの位置にいます：**判断は人に残り、実行だけが下へ流れる。**
 
 ## この構成でできること / What this form factor can do
 

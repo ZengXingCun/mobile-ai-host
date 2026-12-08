@@ -10,6 +10,50 @@ This repository documents the architecture and criteria of this self-built setup
 
 ---
 
+## Contents
+
+Organised as **what it is → what you do with it → how to build it → reference**. **The first two parts alone explain the idea.**
+
+### I · What it is
+
+| # | Section | In one line |
+|---|---|---|
+| 1 | [What makes a phone a *real* AI phone](#what-makes-a-phone-a-real-ai-phone) | four verifiable criteria |
+| 2 | [Architecture](#architecture) | every component in one diagram |
+| 3 | [Key design decisions](#key-design-decisions) | why these choices |
+| 4 | [What this form factor can do](#what-this-form-factor-can-do) | capability list |
+
+### II · What you do with it
+
+| # | Section | In one line |
+|---|---|---|
+| 5 | [The virtual display: it orders food](#the-virtual-display-you-watch-videos-it-orders-food) | you watch, it works |
+| 6 | [The virtual display as a debug sandbox](#the-virtual-display-as-a-debug-sandbox) | hooks and capture off-screen |
+| 7 | [Remote control](#remote-control-the-phone-as-a-pocket-ops-terminal) | router, server, NAS |
+| 8 | [Cooperating with a desktop agent](#cooperating-with-a-desktop-agent) | work from bed |
+
+### III · How to build it
+
+| # | Section | In one line |
+|---|---|---|
+| 9 | [Host coexistence design](#host-coexistence-design) | making it a daily phone |
+| 10 | [Measured power profile](#measured-power-profile) | current by scenario |
+| 11 | [The costs (honest)](#the-costs-honest) | the honest side |
+| 12 | [Build walkthrough](#build-walkthrough) | eight-step skeleton |
+| 13 | [Full deployment walkthrough](#full-deployment-walkthrough) | zero-to-one with verification |
+| 14 | [Build notes](#build-notes) | where each step breaks |
+
+### IV · Reference
+
+| # | Section | In one line |
+|---|---|---|
+| 15 | [FAQ](#faq) | three questions |
+| 16 | [Live evidence](#live-evidence) | live readings |
+| 17 | [On links and sharing](#on-links-and-sharing) | why links are sparse |
+| 18 | [Contact](#contact) | Issues first |
+
+---
+
 ## What makes a phone a *real* AI phone?
 
 Ignore the marketing labels. Four verifiable criteria:
@@ -28,39 +72,75 @@ The phone documented here passes all four.
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────┐
-│              Android (rooted)                │
-│  ┌───────────────────────────────────────┐  │
-│  │         Ubuntu chroot (ARM64)         │  │
-│  │                                       │  │
-│  │  ┌─────────┐   ┌──────────────────┐  │  │
-│  │  │ Agent   │──▶│  Tool layer      │  │  │
-│  │  │ runtime │   │  (MCP, etc.)     │  │  │
-│  │  └────┬────┘   └──────────────────┘  │  │
-│  │       │                                │  │
-│  │  ┌────▼────┐   ┌──────────────────┐  │  │
-│  │  │ Memory  │◀──│  Model gateways  │  │  │
-│  │  │ 3 tiers │   │  (local, multi)  │  │  │
-│  │  └─────────┘   └──────────────────┘  │  │
-│  │                                       │  │
-│  │  Toolchain: Ghidra · jadx · …         │  │
-│  └───────────────────────────────────────┘  │
-└─────────────────────────────────────────────┘
+                          你 / You
+              主屏日常使用 · 快捷磁贴 · 状态胶囊
+                            │
+                            ▼
+┌───────────────────────────────────────────────────────┐
+│                Android (rooted)                       │
+│                                                       │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
+│  service.d + 看门狗     ← chroot 与服务的存活          │
+│                                                       │
+│  ┌─────────────────────────────────────────────────┐  │
+│  │            Ubuntu chroot (ARM64)                │  │
+│  │                                                 │  │
+│  │  DSH Web :3080                                  │  │
+│  │   ├─ 感知 Perception: 控件树 → OCR → 视觉模型     │  │
+│  │   ├─ 记忆 Memory: 运行时 / 文档 / 长期            │  │
+│  │   └─ 工具链 Toolchain: Ghidra·jadx·frida·mitmproxy│  │
+│  └─────────────────────────────────────────────────┘  │
+└───────────────┬───────────────────────────┬───────────┘
+                │                           │
+       EasyTier 覆盖网络                 模型 API
+       (10.144.144.0/24)                    │
+                │                           ▼
+    ┌───────────┼───────────┐        ┌──────────────┐
+    │           │           │        │ 模型源 / LLM │
+┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
+│ 路由器 │  │ 服务器   │  │桌面 DSH │
+│ router│  │ server  │  │ desktop │
+└───────┘  └────┬────┘  └─────────┘
+                │
+           ┌────▼────┐
+           │   NAS   │
+           │（未実測）│
+           └─────────┘
 ```
+
+**Reading order**: you → phone (host → chroot → agent) → two outbound edges. The left one goes to **your other machines**; the right one goes to **model services**. They are separate: devices over the overlay, models over public APIs.
 
 ### Layer responsibilities
 
 | Layer | Components | What it does |
 |---|---|---|
-| Host | rooted Android, kernel-level root | shell and syscalls |
+| Access | main screen, quick-settings tile, status capsule | what you see and enter through |
+| Host | rooted Android, kernel root, virtual display | shell, syscalls, isolated secondary display |
 | OS | Ubuntu chroot (real chroot, not proot) | full Linux userspace |
-| Agent | agent runtime + tool-call protocol | plan, execute, verify |
-| Memory | 3 tiers: runtime injection → documents → long-term store | cross-session continuity |
+| Agent | agent runtime, tool protocol, perception stack | plan, execute, verify, see the UI |
+| Memory | 3 tiers: runtime injection → documents → long-term | cross-session continuity |
+| Network | **EasyTier overlay** | pull your scattered devices into one fixed subnet |
+| Remote | router, server, desktop DSH, NAS | managed, invoked, cooperated with |
 | Models | local aggregation gateway, multi-source | model freedom, swappable |
+
+**Note where the network layer sits.** It is not a layer inside the phone — it is **the arm the phone extends outward**. Without it this is a very capable single machine; with it, it is a control plane.
 
 ---
 
 ## Key design decisions
+
+### Why an overlay, not port forwarding
+
+Classic remote management opens ports on the router and funnels public traffic inward. On home broadband that has three hard problems: **no stable public address**, **carrier-grade address translation**, and **every open port is one more exposed surface**.
+
+An overlay removes all three at once: every device gets a **permanent virtual address**, no public port is needed, peers punch through directly and fall back to a relay only when they cannot. The cost is one more piece of software and one more config; what you buy is "the address is always the same, wherever the device happens to be".
+
+### Why one phone can be both terminal and controller
+
+Because the split follows **latency requirements**, not raw compute. Judgments in your hand are second-scale (pay or not, is this result right); heavy work is minute-to-hour scale (compile, classify, scan). The former must be with you; the latter can go to any machine on the network.
+
+Which is why "you" sit where they do in the diagram: **judgment stays with the human; execution goes down the chain**.
 
 ### Why a real chroot, not proot?
 

@@ -15,6 +15,52 @@ This repository documents the architecture and criteria of this self-built setup
 
 ---
 
+## 目录 / Contents
+
+文章很长，按「是什么 → 怎么用 → 怎么搭 → 参考」四段组织。**只看前两段也能读懂这套东西是什么。**
+
+Long read. Organised as **what it is → what you do with it → how to build it → reference**. **The first two parts alone explain the idea.**
+
+### 一 · 是什么 / What it is
+
+| # | 章节 / Section | 一句话 / In one line |
+|---|---|---|
+| 1 | [什么才算「真正的 AI 手机」](#什么才算真正的-ai-手机-what-makes-a-phone-a-real-ai-phone) | 四条可验证的判据 |
+| 2 | [架构总览](#架构总览--architecture-overview) | 一张图看完所有组件 |
+| 3 | [关键设计决策](#关键设计决策--key-design-decisions) | 为什么这么选 |
+| 4 | [这套形态能干什么](#这套形态能干什么--what-this-form-factor-can-do) | 能力清单 |
+
+### 二 · 怎么用 / What you do with it
+
+| # | 章节 / Section | 一句话 / In one line |
+|---|---|---|
+| 5 | [虚拟屏：你刷视频，它在副屏点外卖](#虚拟屏你刷视频它在副屏点外卖--the-virtual-display-you-watch-videos-it-orders-food) | 你刷视频，它在副屏干活 |
+| 6 | [虚拟屏当调试沙箱：hook 与抓包](#虚拟屏当调试沙箱hook-与抓包主屏照常--the-virtual-display-as-a-debug-sandbox) | 不占主屏的调试与抓包 |
+| 7 | [远程控制：路由器 / 服务器 / NAS](#远程控制手机就是随身的运维终端--remote-control-the-phone-as-a-pocket-ops-terminal) | 把自己散落的设备拉进一张网 |
+| 8 | [和桌面端 agent 协同](#和桌面端-agent-协同躺床上蹬模型--cooperating-with-a-desktop-agent) | 躺床上蹬模型 |
+
+### 三 · 怎么搭与代价 / How to build it
+
+| # | 章节 / Section | 一句话 / In one line |
+|---|---|---|
+| 9 | [宿主共存设计](#宿主共存设计--host-coexistence-design) | 让它能当主力机 |
+| 10 | [功耗实测](#功耗实测--measured-power-profile) | 几种场景的电流 |
+| 11 | [代价](#代价--the-costs-honest) | 诚实的那一面 |
+| 12 | [组装流程](#组装流程--build-walkthrough) | 八步骨架 |
+| 13 | [完整部署流程](#完整部署流程--full-deployment-walkthrough) | 带验证命令的零到一 |
+| 14 | [组装流程细化](#组装流程细化--build-notes) | 每步会卡在哪 |
+
+### 四 · 参考 / Reference
+
+| # | 章节 / Section | 一句话 / In one line |
+|---|---|---|
+| 15 | [FAQ](#faq) | 三个常见问题 |
+| 16 | [实测证据](#实测证据--live-evidence) | 本机实时读数 |
+| 17 | [关于链接与分享](#关于链接与分享--on-links-and-sharing) | 为什么链接给得克制 |
+| 18 | [交流](#交流--contact) | Issues 优先 |
+
+---
+
 ## 什么才算「真正的 AI 手机」？/ What makes a phone a *real* AI phone?
 
 不看营销词，看四条可验证判据：
@@ -37,36 +83,63 @@ The phone documented here passes all four.
 ## 架构总览 / Architecture Overview
 
 ```
-┌─────────────────────────────────────────────┐
-│              Android (rooted)                │
-│  ┌───────────────────────────────────────┐  │
-│  │         Ubuntu chroot (ARM64)         │  │
-│  │                                       │  │
-│  │  ┌─────────┐   ┌──────────────────┐  │  │
-│  │  │ AI 运行时 │──▶│  工具面 (MCP 等)   │  │  │
-│  │  │ (Agent) │   │  Tool layer (MCP) │  │  │
-│  │  └────┬────┘   └──────────────────┘  │  │
-│  │       │                                │  │
-│  │  ┌────▼────┐   ┌──────────────────┐  │  │
-│  │  │ 三层记忆  │◀──│  本地模型网关      │  │  │
-│  │  │ Memory  │   │  Model gateways   │  │  │
-│  │  └─────────┘   └──────────────────┘  │  │
-│  │                                       │  │
-│  │  编译/分析工具链: Ghidra · jadx · …     │  │
-│  │  Toolchain: Ghidra · jadx · …          │  │
-│  └───────────────────────────────────────┘  │
-└─────────────────────────────────────────────┘
+                          你 / You
+              主屏日常使用 · 快捷磁贴 · 状态胶囊
+                            │
+                            ▼
+┌───────────────────────────────────────────────────────┐
+│                   Android (rooted)                    │
+│                                                       │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
+│  service.d + 看门狗     ← chroot 与服务的存活          │
+│                                                       │
+│  ┌─────────────────────────────────────────────────┐  │
+│  │            Ubuntu chroot (ARM64)                │  │
+│  │                                                 │  │
+│  │  DSH Web :3080                                  │  │
+│  │   ├─ 感知：控件树 → OCR → 视觉模型               │  │
+│  │   ├─ 记忆：运行时 / 文档 / 长期                  │  │
+│  │   └─ 工具链：Ghidra · jadx · frida · mitmproxy   │  │
+│  └─────────────────────────────────────────────────┘  │
+└───────────────┬───────────────────────────┬───────────┘
+                │                           │
+       EasyTier 覆盖网络                 模型 API
+       (10.144.144.0/24)                    │
+                │                           ▼
+    ┌───────────┼───────────┐        ┌──────────────┐
+    │           │           │        │ 模型源 / LLM │
+┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
+│ 路由器 │  │ 服务器   │  │桌面 DSH │
+│ router│  │ server  │  │ desktop │
+└───────┘  └────┬────┘  └─────────┘
+                │
+           ┌────▼────┐
+           │   NAS   │
+           │（未实测）│
+           └─────────┘
 ```
+
+**读图顺序**：你 → 手机（宿主 → chroot → agent）→ 两条出边。左边是**你自己的其他设备**，右边是**模型服务**。这两条边是分开的：设备走覆盖网络，模型走公网 API。
+
+**Reading order**: you → phone (host → chroot → agent) → two outbound edges. The left one goes to **your other machines**; the right one goes to **model services**. They are separate: devices over the overlay, models over public APIs.
 
 ### 分层职责 / Layer responsibilities
 
 | 层 / Layer | 组件 / Components | 干什么 / What it does |
 |---|---|---|
-| 宿主层 / Host | rooted Android + 内核级 root | 提供 shell 与系统调用 / Shell & syscalls |
-| 系统层 / OS | Ubuntu chroot（真 chroot，非 proot）/ Ubuntu chroot (real, not proot) | 完整 Linux 用户态 / Full Linux userspace |
-| 智能层 / Agent | AI 运行时 + 工具调用协议 / Agent runtime + tool-call protocol | 规划、执行、验收 / Plan, execute, verify |
-| 记忆层 / Memory | 三层：运行时注入 → 文档 → 长期库 / 3-tier: runtime injection → documents → long-term store | 跨会话人格连续性 / Cross-session continuity |
-| 模型层 / Models | 本地聚合网关，多源接入 / Local aggregation gateway, multi-source | 模型自由、可切换 / Model freedom |
+| 接入层 / Access | 主屏 + 快捷磁贴 + 状态胶囊 / main screen, tile, capsule | 你看见和进入的界面 / what you see and enter through |
+| 宿主层 / Host | rooted Android + 内核级 root + 虚拟屏 / rooted Android, kernel root, virtual display | shell、系统调用、独立副屏 / shell, syscalls, isolated secondary display |
+| 系统层 / OS | Ubuntu chroot（真 chroot，非 proot）/ Ubuntu chroot (real, not proot) | 完整 Linux 用户态 / full Linux userspace |
+| 智能层 / Agent | AI 运行时 + 工具调用协议 + 感知栈 / agent runtime, tool protocol, perception stack | 规划、执行、验收、看界面 / plan, execute, verify, see the UI |
+| 记忆层 / Memory | 三层：运行时注入 → 文档 → 长期库 / 3-tier memory | 跨会话连续性 / cross-session continuity |
+| 网络层 / Network | **EasyTier 覆盖网络** / EasyTier overlay | 把散落各处的自有设备拉进一个固定网段 / pull your scattered devices into one fixed subnet |
+| 远端层 / Remote | 路由器 · 服务器 · 桌面 DSH · NAS / router, server, desktop DSH, NAS | 被管理、被调用、被协作者 / managed, invoked, cooperated with |
+| 模型层 / Models | 本地聚合网关，多源接入 / local aggregation gateway, multi-source | 模型自由、可切换 / model freedom, swappable |
+
+**注意「网络层」在架构里的位置。** 它不是手机内部的一层，而是**手机伸出去的那条臂**。没有它，这台设备只是一台很强的单机；有了它，它才是控制面。
+
+**Note where the network layer sits.** It is not a layer inside the phone — it is **the arm the phone extends outward**. Without it this is a very capable single machine; with it, it is a control plane.
 
 ---
 
@@ -90,6 +163,26 @@ The phone documented here passes all four.
 网关断流，AI 自查根因：上游 SSE 流内错误码未映射到「软限流」类别，导致重试逻辑永不切换数据源。AI 定位源码行号、编写补丁、重新构建、验证通过。全程无人工介入。
 
 The model gateway dropped streams. The AI traced the root cause: an upstream SSE error code wasn't mapped to the "soft rate limit" category, so retry logic never rotated sources. The AI located the source line, wrote a patch, rebuilt, and verified — no human in the loop.
+
+### 为什么用覆盖网络，而不是端口映射 / Why an overlay, not port forwarding
+
+传统远程管理是在路由器上开端口、把公网流量导进内网。这套做法在家庭宽带上有三个硬伤：**没有固定公网地址**、**运营商可能做多层地址转换**、**每开一个端口就多一个暴露面**。
+
+Classic remote management opens ports on the router and funnels public traffic inward. On home broadband that has three hard problems: **no stable public address**, **carrier-grade address translation**, and **every open port is one more exposed surface**.
+
+覆盖网络把这三个问题一起消掉：每个设备拿到一个**永远不变的虚拟地址**，不需要任何公网端口，节点之间直连打洞，打不通才走中继。代价是多一层软件、多一份配置，但换来的是「不管设备在哪个网络里，地址永远是这个」。
+
+An overlay removes all three at once: every device gets a **permanent virtual address**, no public port is needed, peers punch through directly and fall back to a relay only when they cannot. The cost is one more piece of software and one more config; what you buy is "the address is always the same, wherever the device happens to be".
+
+### 为什么手机能同时当终端和控制器 / Why one phone can be both terminal and controller
+
+因为分工是**按延迟需求切的**，不是按算力切的。你手上要做的判断是秒级的（要不要付款、这份结果对不对），重活是分钟到小时级的（编译、分类、扫描）。前者必须在你手里，后者可以交给任何一台在网的机器。
+
+Because the split follows **latency requirements**, not raw compute. Judgments in your hand are second-scale (pay or not, is this result right); heavy work is minute-to-hour scale (compile, classify, scan). The former must be with you; the latter can go to any machine on the network.
+
+这也是为什么架构图里「你」在那个位置：**判断留在人这里，执行才往下走。**
+
+Which is why "you" sit where they do in the diagram: **judgment stays with the human; execution goes down the chain.**
 
 ---
 

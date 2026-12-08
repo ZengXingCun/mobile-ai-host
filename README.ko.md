@@ -15,6 +15,48 @@ This repository documents the architecture and criteria of this self-built setup
 
 ---
 
+## 목차 / Contents
+
+### 1 · 무엇인가 / What it is
+
+| # | Section | In one line |
+|---|---|---|
+| 1 | ['진짜 AI 스마트폰'인가](#무엇이-진짜-ai-스마트폰인가--what-makes-a-phone-a-real-ai-phone) | 검증 가능한 네 가지 기준 |
+| 2 | [아키텍처](#아키텍처--architecture) | 모든 구성 요소를 한 장에 |
+| 3 | [핵심 설계 결정](#핵심-설계-결정--key-design-decisions) | 왜 그런 선택인가 |
+| 4 | [이 구성으로 할 수 있는 것](#이-구성으로-할-수-있는-것--what-this-form-factor-can-do) | 할 수 있는 것 목록 |
+
+### 2 · 무엇을 하는가 / What you do with it
+
+| # | Section | In one line |
+|---|---|---|
+| 5 | [가상 디스플레이: 배달](#가상-디스플레이-당신은-영상-ai는-보조-화면에서-배달을-시킵니다--the-virtual-display-you-watch-videos-it-orders-food) | 당신은 영상, AI는 보조 화면에서 |
+| 6 | [가상 화면을 디버그 샌드박스로](#가상-화면을-디버그-샌드박스로--the-virtual-display-as-a-debug-sandbox) | 메인 화면을 점유하지 않는 디버깅 |
+| 7 | [원격 제어](#원격-제어-스마트폰이-곧-휴대용-운영-단말--remote-control-the-phone-as-a-pocket-ops-terminal) | 공유기·서버·NAS |
+| 8 | [데스크톱 agent와의 협업](#데스크톱-agent와의-협업--cooperating-with-a-desktop-agent) | 침대에서 돌린다 |
+
+### 3 · 어떻게 만드는가 / How to build it
+
+| # | Section | In one line |
+|---|---|---|
+| 9 | [호스트 공존 설계](#호스트-공존-설계--host-coexistence-design) | 일상 기기로 만들기 |
+| 10 | [실측 소비전력](#실측-소비전력--measured-power-profile) | 상황별 전류 |
+| 11 | [대가(솔직하게)](#대가솔직하게--the-costs-honest) | 솔직한 측면 |
+| 12 | [조립 절차](#조립-절차--build-walkthrough) | 여덟 단계 골격 |
+| 13 | [전체 배포 절차](#전체-배포-절차--full-deployment-walkthrough) | 검증 명령이 붙은 0에서 1 |
+| 14 | [조립 절차 상세](#조립-절차-상세--build-notes) | 각 단계에서 막히는 곳 |
+
+### 4 · 참고 / Reference
+
+| # | Section | In one line |
+|---|---|---|
+| 15 | [FAQ](#faq) | 자주 나오는 세 질문 |
+| 16 | [실측 증거](#실측-증거--live-evidence) | 이 기기의 실측값 |
+| 17 | [링크와 공유에 대하여](#링크와-공유에-대하여--on-links-and-sharing) | 링크를 절제하는 이유 |
+| 18 | [연락](#연락--contact) | Issues 우선 |
+
+---
+
 ## 무엇이 '진짜 AI 스마트폰'인가 / What makes a phone a *real* AI phone?
 
 마케팅 문구가 아니라 검증 가능한 네 가지 기준으로 봅니다.
@@ -37,35 +79,59 @@ The phone documented here passes all four.
 ## 아키텍처 / Architecture
 
 ```
-┌─────────────────────────────────────────────┐
-│              Android (루팅)                  │
-│  ┌───────────────────────────────────────┐  │
-│  │         Ubuntu chroot (ARM64)         │  │
-│  │                                       │  │
-│  │  ┌─────────┐   ┌──────────────────┐  │  │
-│  │  │ 에이전트 │──▶│ 도구 계층         │  │  │
-│  │  │ 런타임   │   │ (MCP 등)          │  │  │
-│  │  └────┬────┘   └──────────────────┘  │  │
-│  │       │                                │  │
-│  │  ┌────▼────┐   ┌──────────────────┐  │  │
-│  │  │ 3계층    │◀──│ 로컬 모델         │  │  │
-│  │  │ 메모리   │   │ 게이트웨이        │  │  │
-│  │  └─────────┘   └──────────────────┘  │  │
-│  │                                       │  │
-│  │  툴체인: Ghidra · jadx · …            │  │
-│  └───────────────────────────────────────┘  │
-└─────────────────────────────────────────────┘
+                          你 / You
+              主屏日常使用 · 快捷磁贴 · 状态胶囊
+                            │
+                            ▼
+┌───────────────────────────────────────────────────────┐
+│                Android (rooted)                       │
+│                                                       │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
+│  service.d + 看门狗     ← chroot 与服务的存活          │
+│                                                       │
+│  ┌─────────────────────────────────────────────────┐  │
+│  │            Ubuntu chroot (ARM64)                │  │
+│  │                                                 │  │
+│  │  DSH Web :3080                                  │  │
+│  │   ├─ 感知 Perception: 控件树 → OCR → 视觉模型     │  │
+│  │   ├─ 记忆 Memory: 运行时 / 文档 / 长期            │  │
+│  │   └─ 工具链 Toolchain: Ghidra·jadx·frida·mitmproxy│  │
+│  └─────────────────────────────────────────────────┘  │
+└───────────────┬───────────────────────────┬───────────┘
+                │                           │
+       EasyTier 覆盖网络                 模型 API
+       (10.144.144.0/24)                    │
+                │                           ▼
+    ┌───────────┼───────────┐        ┌──────────────┐
+    │           │           │        │ 模型源 / LLM │
+┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
+│ 路由器 │  │ 服务器   │  │桌面 DSH │
+│ router│  │ server  │  │ desktop │
+└───────┘  └────┬────┘  └─────────┘
+                │
+           ┌────▼────┐
+           │   NAS   │
+           │（未実測）│
+           └─────────┘
 ```
 
 ### 계층별 역할 / Layer responsibilities
 
 | 계층 / Layer | 구성 요소 / Components | 역할 / What it does |
 |---|---|---|
-| 호스트 / Host | 루팅한 Android, 커널 수준 root | 셸과 시스템 콜 / shell and syscalls |
+| 접근 계층 / Access | 메인 화면 + 퀵 설정 타일 + 상태 캡슐 | 당신이 보고 들어가는 창구 / what you see and enter through |
+| 호스트 / Host | 루팅한 Android + 커널 root + 가상 화면 | 셸, 시스템 콜, 독립 보조 화면 / shell, syscalls, isolated secondary display |
 | OS | Ubuntu chroot (진짜 chroot, proot 아님) | 완전한 Linux 유저랜드 / full Linux userspace |
-| 에이전트 / Agent | 런타임 + 도구 호출 프로토콜 | 계획·실행·검증 / plan, execute, verify |
-| 메모리 / Memory | 3계층: 런타임 주입 → 문서 → 장기 저장소 | 세션 간 연속성 / cross-session continuity |
+| 에이전트 / Agent | 런타임 + 도구 호출 + 인지 스택 | 계획·실행·검증·화면 보기 / plan, execute, verify, see the UI |
+| 메모리 / Memory | 3계층: 런타임 주입 → 문서 → 장기 | 세션 간 연속성 / cross-session continuity |
+| 네트워크 / Network | **EasyTier 오버레이** | 흩어진 자체 기기를 하나의 고정 세그먼트로 / pull your devices into one fixed subnet |
+| 원격 / Remote | 공유기·서버·데스크톱 DSH·NAS | 관리되고, 호출되고, 협업하는 대상 / managed, invoked, cooperated with |
 | 모델 / Models | 로컬 집계 게이트웨이, 다중 소스 | 모델 자유와 교체 / model freedom, swappable |
+
+**네트워크 계층의 위치에 주목하세요.** 그것은 폰 안의 한 계층이 아니라 **폰이 밖으로 뻗는 팔**입니다. 없으면 고성능 단일 기기, 있으면 제어면이 됩니다.
+
+**Note where the network layer sits.** It is not a layer inside the phone — it is **the arm the phone extends outward**.
 
 ---
 
@@ -91,6 +157,18 @@ The phone documented here passes all four.
 The model gateway started dropping streams. The AI traced the root cause: an upstream SSE error code was not mapped to the "soft rate limit" category, so the retry logic never rotated data sources. It located the source line, wrote a patch, rebuilt, and verified. No human in the loop.
 
 ---
+
+### 왜 포트 포워딩이 아니라 오버레이인가 / Why an overlay, not port forwarding
+
+전통적 원격 관리는 공유기에서 포트를 열고 공인 트래픽을 안쪽으로 끌어들입니다. 가정 회선에서는 세 가지 난점이 있습니다: **고정 공인 주소가 없음**, **통신사의 다중 주소 변환**, **포트를 열 때마다 노출면이 늘어남**.
+
+오버레이는 셋을 동시에 없앱니다: 각 기기가 **절대 변하지 않는 가상 주소**를 갖고, 공인 포트가 필요 없으며, 노드끼리 직접 홀펀칭하고 안 될 때만 중계합니다. 대가는 소프트웨어 하나, 설정 하나가 늘어나는 것. 사는 것은 "어느 네트워크에 있든 주소는 이것"입니다.
+
+### 왜 한 대가 단말과 제어기를 겸할 수 있는가 / Why one phone can be both terminal and controller
+
+분업이 **지연 요구**로 잘려 있기 때문입니다. 손에서 하는 판단은 초 단위(결제할까, 이 결과가 맞나), 무거운 작업은 분~시간 단위(컴파일, 분류, 스캔). 전자는 손에 있어야 하고, 후자는 망 위 어느 기계로도 갈 수 있습니다.
+
+그래서 그림의 "당신"이 그 자리에 있습니다: **판단은 사람에게 남고, 실행만 아래로 흐릅니다.**
 
 ## 이 구성으로 할 수 있는 것 / What this form factor can do
 

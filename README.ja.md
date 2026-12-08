@@ -78,43 +78,84 @@ The phone documented here passes all four.
 
 ## アーキテクチャ / Architecture
 
+二枚に分けて読みます：**まず一台のスマホの中身、次に複数機器の繋がり。**
+
+Two diagrams, read in order: **what is inside one phone, then how several machines connect.**
+
+### 図一 · 単機 / Diagram 1 · one phone
+
 ```
-                          你 / You
-              主屏日常使用 · 快捷磁贴 · 状态胶囊
-                            │
-                            ▼
-┌───────────────────────────────────────────────────────┐
-│                Android (rooted)                       │
-│                                                       │
-│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
-│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
-│  service.d + 看门狗     ← chroot 与服务的存活          │
-│                                                       │
-│  ┌─────────────────────────────────────────────────┐  │
-│  │            Ubuntu chroot (ARM64)                │  │
-│  │                                                 │  │
-│  │  DSH Web :3080                                  │  │
-│  │   ├─ 感知 Perception: 控件树 → OCR → 视觉模型     │  │
-│  │   ├─ 记忆 Memory: 运行时 / 文档 / 长期            │  │
-│  │   └─ 工具链 Toolchain: Ghidra·jadx·frida·mitmproxy│  │
-│  └─────────────────────────────────────────────────┘  │
-└───────────────┬───────────────────────────┬───────────┘
-                │                           │
-       EasyTier 覆盖网络                 模型 API
-       (10.144.144.0/24)                    │
-                │                           ▼
-    ┌───────────┼───────────┐        ┌──────────────┐
-    │           │           │        │ 模型源 / LLM │
-┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
-│ 路由器 │  │ 服务器   │  │桌面 DSH │
-│ router│  │ server  │  │ desktop │
-└───────┘  └────┬────┘  └─────────┘
-                │
-           ┌────▼────┐
-           │   NAS   │
-           │（未実測）│
-           └─────────┘
+                    你 / You
+        主屏 · 快捷磁贴 · 状态胶囊
+                     │
+                     ▼
+┌──────────────────────────────────────────────────────┐
+│  Android (rooted)                                    │
+│                                                      │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App     │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口         │
+│  service.d + 看门狗     ← chroot 与服务的存活        │
+│                                                      │
+│  ┌────────────────────────────────────────────────┐  │
+│  │  Ubuntu chroot (ARM64)                         │  │
+│  │                                                │  │
+│  │    感知 Perception                             │  │
+│  │     控件树 → OCR → 视觉模型                    │  │
+│  │                                                │  │
+│  │    DSH Web :3080                               │  │
+│  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
+│  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
+│  │     └── 模型网关 :8790  :7864                  │  │
+│  └────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────┘
 ```
+
+**この図が答えるのは「一台で何ができるか」。** 三段構成：ホストが権限を与え、chroot が完全な Linux を提供し、DSH がその中で働く。仮想画面が agent 専用の作業台になり、メイン画面を占有しません。
+
+**This answers "what can one phone do".** Three stages: host provides privilege, chroot provides a full Linux, DSH works inside it.
+
+### 図二 · 複数機器 / Diagram 2 · several machines
+
+```
+                   手机 / Phone
+          ┌────────────────────────┐
+          │  DSH      :3080        │
+          │  模型网关  :8790 / :7864│
+          └───────────┬────────────┘
+                      │
+              EasyTier 覆盖网络
+              10.144.144.0/24
+              ◀────────────▶
+              双向：谁都能调谁
+                      │
+   ┌──────────┬───────┴───────┬──────────┐
+   │          │               │          │
+ 路由器     服务器          桌面 DSH     NAS
+ :网关                       :网关      未实测
+                      │
+                 （还可继续加节点）
+```
+
+**この図が答えるのは「これらの機器がどう協調するか」。** 三点：
+
+**This answers "how these machines cooperate".** Three points:
+
+1. **描かれているのはスマホ視点で、実際のトポロジは mesh。** 任意の二ノードが直接届きます——星型は読みやすさのためだけ。
+2. **双方向。** スマホはルーター・サーバー・デスクトップを呼べ、デスクトップはスマホのゲートウェイを呼べます。方向はその瞬間に誰が何を必要とするかで決まり、「ホスト／クライアント」の区別はありません。
+3. **モデルは別の道。** 機器間はオーバーレイ、モデル要求は各自が公衆 API へ。二つの道は混ざりません。
+
+1. **Drawn from the phone's viewpoint; the real topology is a mesh.**
+2. **Bidirectional.** Direction depends on the moment, not on a host/client split.
+3. **Models take a different path.**
+
+### 二枚を繋げて見る / Joining the two
+
+| やりたいこと / You want | どの図 / Which | 関わる構成要素 / Components |
+|---|---|---|
+| スマホ単体で働く（出前、スクリプト） | 図一 | 仮想画面 + DSH + 知覚スタック |
+| スマホが他の機器を動かす（運用、投入） | 図二・外向き | EasyTier + SSH / agent プロトコル |
+| 他の機器がスマホのモデル枠を使う | 図二・内向き | EasyTier + ゲートウェイ :8790 / :7864 |
+| スマホとデスクトップで一つの長い作業 | 両方 | 図一が判断、図二が演算 |
 
 ### 層の責務 / Layer responsibilities
 
@@ -320,7 +361,6 @@ The most overlooked property: **model absent, not loaded, or failed to load — 
 
 So installing a model is an **enhancement, not a prerequisite**.
 
----
 ### 出前一回の全経路 / One food order, step by step
 
 ```
@@ -662,6 +702,78 @@ If you try it: **validate on a spare device or VM before touching the production
 - **A leaked key is an open door.**
 - **An overlay is not security.**
 - **Do not expose the management plane publicly.**
+
+---
+
+### 双方向の呼び出し：誰のゲートウェイも誰からでも / Mutual invocation: anyone's gateway, from anywhere
+
+ここまでは「スマホが他を呼ぶ」話でした。逆も同様に成り立ち、そしてそれこそがオーバーレイの本当の価値です——**各ノードは呼ぶ側でもあり、呼ばれる側でもある。**
+
+The previous sections were all about the phone calling others. The reverse holds too, and that is the real value of an overlay: **every node is both caller and callee.**
+
+#### 三つの方向 / Three directions
+
+| 方向 / Direction | 典型的な使い方 / Typical use |
+|---|---|
+| **スマホ → デスクトップ / サーバー** | SSH 運用、長いタスクの投入、結果の回収 |
+| **デスクトップ → スマホのゲートウェイ** | 机でコードを書くとき、モデルはスマホの集約ゲートウェイを通る（アカウントはそちらで設定済み） |
+| **スマホ / デスクトップ → ルーター上のゲートウェイ** | ルーターは常時稼働で低消費電力。外出先からも家の枠を使える |
+
+#### なぜ意味があるのか / Why this matters
+
+**ゲートウェイが抽象化しているのは「どのマシン」ではなく「誰のアカウント枠」です。** スマホで設定したアカウントは、ゲートウェイが網から届く限り、机のデスクトップからそのまま使えます——二度目のログインも、二つ目の資格情報の管理も要りません。
+
+**A gateway abstracts "whose account quota", not "which machine".**
+
+逆も同じ：ルーター上のゲートウェイは 24 時間低電力で動くので「家の共有台帳」に向いています。スマホは外出先からそこへ繋ぐだけです。
+
+#### 本機実測のポートと認証 / Measured ports and auth on this device
+
+```
+LISTEN  127.0.0.1:3080   ← DSH コンソール、ループバックのみ
+LISTEN  0.0.0.0:7864     ← ゲートウェイ A、全 IPv4 インタフェース
+LISTEN  *:8790           ← ゲートウェイ B、全インタフェース（IPv6 含む）
+```
+
+```sh
+# 鍵なし・誤った鍵はどちらも拒否される
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+# → 401
+```
+
+**区別すべき三点 / Three things to keep straight**
+
+1. **コンソール（3080）はループバックのみ——これは正しい。** agent 全体を動かせるインタフェースなので、網に出すべきではありません。
+2. **ゲートウェイ（8790 / 7864）が全インタフェースを待つのは意図的。** 他の機器から呼ばれるのが用途です。
+3. **ただし「全インタフェース」は、この機械に到達できる網ならどこからでも試せるということ。** だから認証は任意ではありません。
+
+#### 機器をまたぐ呼び出しに必要な四つ / Four things required
+
+| # | やること / What | なぜ / Why |
+|---|---|---|
+| 1 | **API Key 検証を有効にする**（「鍵なし呼び出し」を切る） | 全インタフェース + 無認証 = 誰でもあなたの枠を使える |
+| 2 | **公衆網から届かないことを確認** | 仮想セグメントの外から到達できてはいけない |
+| 3 | **クライアントは仮想アドレスを指定**、例 `http://10.144.144.<n>:8790/v1` | アドレス固定、網が変わっても設定不要 |
+| 4 | **呼び出し元ごとに別の鍵** | 問題時に特定でき、個別に失効できる |
+
+#### 具体的な分担 / A concrete division of labour
+
+```
+ルーター上のゲートウェイ（常時稼働・低消費電力）
+   ├─ 家の全機器で共有
+   └─ 外出先のスマホはここへ繋ぐ
+        │
+スマホ上のゲートウェイ（携帯・最新アカウント）
+   ├─ 最新の枠が必要なときデスクトップがここへ
+   └─ 机上のコードはここを通るので再認証不要
+        │
+デスクトップ（演算）
+   └─ 長いタスク、コンパイル、バッチ——SSH か agent プロトコルで駆動
+```
+
+**中心はありません。** オンラインのものを使い、枠が合う方を使う——オーバーレイと複数ゲートウェイが作る弾力性であって、特定のマシンが強いからではありません。
+
+**There is no centre.** Use whoever is online, whichever account quota fits better.
 
 ---
 ## デスクトップ側 agent との協調 / Cooperating with a desktop agent
@@ -1088,7 +1200,6 @@ du -sh ~/.npm
 2. **ミラーを使ったら必ずハッシュ検証**。便利さと引き換えに不確かなバイナリを持ち込まない
 3. **入らないならオフラインに切り替える**。取得と導入を分けたほうが、タイムアウトと格闘するより速い
 
----
 ### 第 1 段階 · chroot コンテナモジュール / Step 1 · the chroot container module
 
 **何を使うか**：ARM64 Android 向けの Magisk/KernelSU モジュール形式の Ubuntu chroot 展開ツール。本機では [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android)（モジュール id `auto_ubuntu`、Ubuntu 26.04 の ARM64 rootfs 同梱）を使っています。

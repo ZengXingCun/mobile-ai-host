@@ -82,47 +82,89 @@ The phone documented here passes all four.
 
 ## 架构总览 / Architecture Overview
 
+两张图分开看：**先看一台手机里有什么，再看多台设备怎么连。**
+
+Two diagrams, read in order: **what is inside one phone, then how several machines connect.**
+
+### 图一 · 单机 / Diagram 1 · one phone
+
 ```
-                          你 / You
-              主屏日常使用 · 快捷磁贴 · 状态胶囊
-                            │
-                            ▼
-┌───────────────────────────────────────────────────────┐
-│                   Android (rooted)                    │
-│                                                       │
-│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
-│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
-│  service.d + 看门狗     ← chroot 与服务的存活          │
-│                                                       │
-│  ┌─────────────────────────────────────────────────┐  │
-│  │            Ubuntu chroot (ARM64)                │  │
-│  │                                                 │  │
-│  │  DSH Web :3080                                  │  │
-│  │   ├─ 感知：控件树 → OCR → 视觉模型               │  │
-│  │   ├─ 记忆：运行时 / 文档 / 长期                  │  │
-│  │   └─ 工具链：Ghidra · jadx · frida · mitmproxy   │  │
-│  └─────────────────────────────────────────────────┘  │
-└───────────────┬───────────────────────────┬───────────┘
-                │                           │
-       EasyTier 覆盖网络                 模型 API
-       (10.144.144.0/24)                    │
-                │                           ▼
-    ┌───────────┼───────────┐        ┌──────────────┐
-    │           │           │        │ 模型源 / LLM │
-┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
-│ 路由器 │  │ 服务器   │  │桌面 DSH │
-│ router│  │ server  │  │ desktop │
-└───────┘  └────┬────┘  └─────────┘
-                │
-           ┌────▼────┐
-           │   NAS   │
-           │（未实测）│
-           └─────────┘
+                    你 / You
+        主屏 · 快捷磁贴 · 状态胶囊
+                     │
+                     ▼
+┌──────────────────────────────────────────────────────┐
+│  Android (rooted)                                    │
+│                                                      │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App     │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口         │
+│  service.d + 看门狗     ← chroot 与服务的存活        │
+│                                                      │
+│  ┌────────────────────────────────────────────────┐  │
+│  │  Ubuntu chroot (ARM64)                         │  │
+│  │                                                │  │
+│  │    感知 Perception                             │  │
+│  │     控件树 → OCR → 视觉模型                    │  │
+│  │                                                │  │
+│  │    DSH Web :3080                               │  │
+│  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
+│  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
+│  │     └── 模型网关 :8790  :7864                  │  │
+│  └────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────┘
 ```
 
-**读图顺序**：你 → 手机（宿主 → chroot → agent）→ 两条出边。左边是**你自己的其他设备**，右边是**模型服务**。这两条边是分开的：设备走覆盖网络，模型走公网 API。
+**这张图回答「一台手机能干什么」。** 三段式：宿主提供权限、chroot 提供完整 Linux、DSH 在 chroot 里干活。虚拟屏让 agent 有独立工作台，不占你的主屏。
 
-**Reading order**: you → phone (host → chroot → agent) → two outbound edges. The left one goes to **your other machines**; the right one goes to **model services**. They are separate: devices over the overlay, models over public APIs.
+**This diagram answers "what can one phone do".** Three stages: host provides privilege, chroot provides a full Linux, DSH works inside it. The virtual display keeps your main screen yours.
+
+### 图二 · 多设备 / Diagram 2 · several machines
+
+```
+                   手机 / Phone
+          ┌────────────────────────┐
+          │  DSH      :3080        │
+          │  模型网关  :8790 / :7864│
+          └───────────┬────────────┘
+                      │
+              EasyTier 覆盖网络
+              10.144.144.0/24
+              ◀────────────▶
+              双向：谁都能调谁
+                      │
+   ┌──────────┬───────┴───────┬──────────┐
+   │          │               │          │
+ 路由器     服务器          桌面 DSH     NAS
+ :网关                       :网关      未实测
+                      │
+                 （还可继续加节点）
+```
+
+**这张图回答「这些设备怎么协作」。** 三个要点：
+
+**This diagram answers "how these machines cooperate".** Three points:
+
+1. **画的是手机视角，实际拓扑是 mesh。** 任意两个节点都能直达，不是必须以手机为中心——画成星型只是为了好读。
+2. **双向。** 手机能调路由器、服务器、桌面；桌面也能调手机的模型网关。方向取决于那一刻谁需要什么，没有「主机 / 从机」之分。
+3. **模型走另一条路。** 设备之间走覆盖网络，模型请求各自走公网 API，两条路互不干扰。
+
+1. **Drawn from the phone's viewpoint; the real topology is a mesh.** Any two nodes reach each other directly — the star is only for readability.
+2. **Bidirectional.** The phone can call the router, the server, the desktop; the desktop can call the phone's gateway. Direction depends on the moment, not on a host/client split.
+3. **Models take a different path.** Devices talk over the overlay; model requests go to public APIs.
+
+### 两张图连起来看 / Joining the two
+
+| 想要 / You want | 看哪张 / Which diagram | 涉及组件 / Components |
+|---|---|---|
+| 手机自己干活（点外卖、跑脚本） | 图一 | 虚拟屏 + DSH + 感知栈 |
+| 手机调别的机器（运维、下发任务） | 图二，往外出 | EasyTier + SSH / agent 协议 |
+| 别的机器用手机的模型额度 | 图二，往里进 | EasyTier + 网关 :8790 / :7864 |
+| 手机 + 桌面一起跑一个长任务 | 两张都要 | 图一提供判断与确认，图二提供算力 |
+
+| **Phone works alone** (order food, run scripts) | Diagram 1 | virtual display + DSH + perception |
+| **Phone drives another machine** (ops, dispatch) | Diagram 2, outbound | EasyTier + SSH / agent protocol |
+| **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :8790 / :7864 |
+| **Phone and desktop on one long job** | both | Diagram 1 for judgment, Diagram 2 for compute |
 
 ### 分层职责 / Layer responsibilities
 
@@ -338,7 +380,6 @@ The most overlooked property: **model absent, not loaded, or failed to load — 
 
 So installing a model is an **enhancement, not a prerequisite**. That explains the earlier "90% covered by tiers 1–3": is the remaining 10% worth 262 MB? For most people, no — which is what the default configuration reflects.
 
----
 ### 一次点外卖的完整链路 / One food order, step by step
 
 ```
@@ -719,6 +760,94 @@ If you try it: **validate on a spare device or VM before touching the production
 - **Do not expose the management plane publicly.** The whole point here is that **you do not need to open any public port.**
 
 ---
+
+### 双向调用：谁的网关都能被谁用 / Mutual invocation: anyone's gateway, from anywhere
+
+前面几节讲的都是「手机去调别人」。反过来同样成立，而且这才是覆盖网络真正的价值——**每个节点既是调用方，也是被调用方。**
+
+The previous sections were all about the phone calling others. The reverse holds too, and that is the real value of an overlay: **every node is both caller and callee.**
+
+#### 三个方向 / Three directions
+
+| 方向 / Direction | 典型用法 / Typical use |
+|---|---|
+| **手机 → 电脑 / 服务器** | SSH 运维、下发长任务、取结果 / SSH ops, dispatch long jobs, collect results |
+| **电脑 → 手机的网关** | 坐在桌前用电脑写代码，模型走手机的聚合网关（那边的账号额度已经配好） |
+| **手机 / 电脑 → 路由器上的网关** | 路由器常年在线，网关放在那里最省电；出门在外也能用上家里的额度 |
+
+| **Phone → desktop / server** | SSH ops, dispatch long jobs, collect results |
+| **Desktop → phone's gateway** | write code at your desk, route the model through the phone's aggregation gateway (accounts already set up there) |
+| **Phone / desktop → gateway on the router** | the router is always on; hosting the gateway there saves power, and you can still use home quota when away |
+
+#### 为什么这有意义 / Why this matters
+
+**网关是「谁的账号额度」的抽象，不是「哪台机器」的抽象。** 你在手机上配好的那套账号，只要网关在网里可达，桌上的电脑就能直接用——不用在电脑上再登一遍、再维护一套凭证。
+
+**A gateway abstracts "whose account quota", not "which machine".** The accounts you set up on the phone are usable from the desktop the moment the gateway is reachable on the mesh — no second login, no second set of credentials to maintain.
+
+反过来也一样：路由器上的网关常年开着、功耗低，适合当「全家共用的一本账」；手机在外面时直接连它就完事。
+
+And the reverse: a gateway on the router runs 24/7 at low power, which makes it a sensible "shared ledger for the household"; the phone connects to it from anywhere.
+
+#### 本机实测的端口与鉴权 / Measured ports and auth on this device
+
+```
+LISTEN  127.0.0.1:3080   ← DSH 控制台，只绑回环
+LISTEN  0.0.0.0:7864     ← 网关 A，监听全部 IPv4 接口
+LISTEN  *:8790           ← 网关 B，监听全部接口（含 IPv6）
+```
+
+```sh
+# 无 Key 与错误 Key 都会被拒
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+# → 401
+```
+
+**三件事要分清 / Three things to keep straight**
+
+1. **DSH 控制台（3080）只绑回环，这是对的。** 它是「能驱动整个 agent」的接口，不该出现在网里。
+2. **模型网关（8790 / 7864）监听全部接口，这是有意的。** 它的用途就是被别的设备调用。
+3. **但「监听全部接口」也意味着——任何能到达这台机器的网络都能试。** 所以鉴权不是可选项。
+
+1. **The console (3080) on loopback only — correct.** It can drive the entire agent; it has no business being on the mesh.
+2. **The gateways (8790 / 7864) on all interfaces — intentional.** Being called by other devices is their purpose.
+3. **But "all interfaces" also means any network that can reach the machine can try.** So authentication is not optional.
+
+#### 跨设备调用必须做的四件事 / Four things required for cross-device calls
+
+| # | 做什么 / What | 为什么 / Why |
+|---|---|---|
+| 1 | **打开 API Key 校验**（关掉「无 Key 调用」） | 监听全网卡 + 无鉴权 = 谁都能用你的额度 |
+| 2 | **确认没有暴露到公网** | 虚拟网段之外不该可达；有公网地址就要有防火墙 |
+| 3 | **客户端填虚拟地址**，如 `http://10.144.144.<n>:8790/v1` | 地址固定，换网络不用改配置 |
+| 4 | **每个调用方单独一把 Key** | 出事能定位到人，也方便单独吊销 |
+
+| 1 | **Enable API key checks** (turn off "no-key mode") | all-interface listening + no auth = anyone spends your quota |
+| 2 | **Confirm it is not reachable from the public internet** | nothing outside the virtual subnet should reach it |
+| 3 | **Clients use the virtual address**, e.g. `http://10.144.144.<n>:8790/v1` | fixed address, no config change when the network moves |
+| 4 | **One key per caller** | attribution when something goes wrong, and per-caller revocation |
+
+#### 一个具体的分工场景 / A concrete division of labour
+
+```
+路由器上的网关（常开、低功耗）
+   ├─ 家里所有设备共用，谁在线谁用
+   └─ 手机在外面时连它
+        │
+手机的网关（随身、账号最新）
+   ├─ 你在外面、或桌面需要最新账号时，电脑连它
+   └─ 桌面写代码时走这条，省得在电脑上重新配一套凭证
+        │
+桌面（算力）
+   └─ 长任务、编译、批量处理，通过 SSH 或 agent 协议被驱动
+```
+
+**没有一个中心。** 谁在线就用谁，谁的账号额度更合适就用谁——这是覆盖网络 + 多个网关组合出来的弹性，不是某台机器算力更强。
+
+**There is no centre.** Use whoever is online, whichever account quota fits better — elasticity from an overlay plus multiple gateways, not from one machine being more powerful.
+
+---
+
 ## 和桌面端 agent 协同：躺床上蹬模型 / Cooperating with a desktop agent
 
 上一节是「手机能碰到别的机器」。这一节更进一步：**两边的 agent 互相说话，一起干活。**
@@ -1221,7 +1350,6 @@ du -sh ~/.npm
 2. **Verify hashes whenever you switch mirrors** — convenience is not worth an unverified binary
 3. **Go offline when installs keep failing** — splitting download from install beats fighting timeouts
 
----
 ### 第 1 步 · chroot 容器模块 / Step 1 · the chroot container module
 
 **用什么**：ARM64 Android 上的 Magisk/KernelSU 模块形式的 Ubuntu chroot 部署器。本文这台设备用的是 [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android)（`Ubuntu For Android`，模块 id `auto_ubuntu`，随包附带 Ubuntu 26.04 的 ARM64 rootfs）。

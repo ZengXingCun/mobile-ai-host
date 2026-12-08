@@ -71,45 +71,74 @@ The phone documented here passes all four.
 
 ## Architecture
 
+Two diagrams, read in order: **what is inside one phone, then how several machines connect.**
+
+### Diagram 1 · one phone
+
 ```
-                          你 / You
-              主屏日常使用 · 快捷磁贴 · 状态胶囊
-                            │
-                            ▼
-┌───────────────────────────────────────────────────────┐
-│                Android (rooted)                       │
-│                                                       │
-│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App       │
-│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口            │
-│  service.d + 看门狗     ← chroot 与服务的存活          │
-│                                                       │
-│  ┌─────────────────────────────────────────────────┐  │
-│  │            Ubuntu chroot (ARM64)                │  │
-│  │                                                 │  │
-│  │  DSH Web :3080                                  │  │
-│  │   ├─ 感知 Perception: 控件树 → OCR → 视觉模型     │  │
-│  │   ├─ 记忆 Memory: 运行时 / 文档 / 长期            │  │
-│  │   └─ 工具链 Toolchain: Ghidra·jadx·frida·mitmproxy│  │
-│  └─────────────────────────────────────────────────┘  │
-└───────────────┬───────────────────────────┬───────────┘
-                │                           │
-       EasyTier 覆盖网络                 模型 API
-       (10.144.144.0/24)                    │
-                │                           ▼
-    ┌───────────┼───────────┐        ┌──────────────┐
-    │           │           │        │ 模型源 / LLM │
-┌───▼───┐  ┌────▼────┐  ┌───▼─────┐  └──────────────┘
-│ 路由器 │  │ 服务器   │  │桌面 DSH │
-│ router│  │ server  │  │ desktop │
-└───────┘  └────┬────┘  └─────────┘
-                │
-           ┌────▼────┐
-           │   NAS   │
-           │（未実測）│
-           └─────────┘
+                    你 / You
+        主屏 · 快捷磁贴 · 状态胶囊
+                     │
+                     ▼
+┌──────────────────────────────────────────────────────┐
+│  Android (rooted)                                    │
+│                                                      │
+│  虚拟屏 VirtualDisplay  ← agent 在此操作目标 App     │
+│  快捷磁贴 / 状态胶囊    ← 你进入控制台的入口         │
+│  service.d + 看门狗     ← chroot 与服务的存活        │
+│                                                      │
+│  ┌────────────────────────────────────────────────┐  │
+│  │  Ubuntu chroot (ARM64)                         │  │
+│  │                                                │  │
+│  │    感知 Perception                             │  │
+│  │     控件树 → OCR → 视觉模型                    │  │
+│  │                                                │  │
+│  │    DSH Web :3080                               │  │
+│  │     ├── 记忆 Memory  运行时 / 文档 / 长期      │  │
+│  │     ├── 工具链   Ghidra·jadx·frida·mitmproxy   │  │
+│  │     └── 模型网关 :8790  :7864                  │  │
+│  └────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────┘
 ```
 
-**Reading order**: you → phone (host → chroot → agent) → two outbound edges. The left one goes to **your other machines**; the right one goes to **model services**. They are separate: devices over the overlay, models over public APIs.
+**This answers "what can one phone do".** Three stages: host provides privilege, chroot provides a full Linux, DSH works inside it. The virtual display keeps your main screen yours.
+
+### Diagram 2 · several machines
+
+```
+                   手机 / Phone
+          ┌────────────────────────┐
+          │  DSH      :3080        │
+          │  模型网关  :8790 / :7864│
+          └───────────┬────────────┘
+                      │
+              EasyTier 覆盖网络
+              10.144.144.0/24
+              ◀────────────▶
+              双向：谁都能调谁
+                      │
+   ┌──────────┬───────┴───────┬──────────┐
+   │          │               │          │
+ 路由器     服务器          桌面 DSH     NAS
+ :网关                       :网关      未实测
+                      │
+                 （还可继续加节点）
+```
+
+**This answers "how these machines cooperate".** Three points:
+
+1. **Drawn from the phone's viewpoint; the real topology is a mesh.** Any two nodes reach each other directly — the star is only for readability.
+2. **Bidirectional.** The phone can call the router, the server, the desktop; the desktop can call the phone's gateway. Direction depends on the moment, not on a host/client split.
+3. **Models take a different path.** Devices talk over the overlay; model requests go to public APIs.
+
+### Joining the two
+
+| You want | Which diagram | Components |
+|---|---|---|
+| **Phone works alone** (order food, run scripts) | Diagram 1 | virtual display + DSH + perception |
+| **Phone drives another machine** (ops, dispatch) | Diagram 2, outbound | EasyTier + SSH / agent protocol |
+| **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :8790 / :7864 |
+| **Phone and desktop on one long job** | both | Diagram 1 for judgment, Diagram 2 for compute |
 
 ### Layer responsibilities
 
@@ -270,7 +299,6 @@ The most overlooked property: **model absent, not loaded, or failed to load — 
 
 So installing a model is an **enhancement, not a prerequisite**. That explains the earlier "90% covered by tiers 1–3": is the remaining 10% worth 262 MB? For most people, no — which is what the default configuration reflects.
 
----
 ### One food order, step by step
 
 ```
@@ -544,6 +572,72 @@ If you try it: **validate on a spare device or VM before touching the production
 - **A leaked key is an open door.** Rotate periodically; prune stale entries from `authorized_keys`.
 - **An overlay is not security.** It solves reachability; SSH solves authentication; neither fixes "this box has unpatched holes". Keep patching.
 - **Do not expose the management plane publicly.** The whole point here is that **you do not need to open any public port.**
+
+---
+
+### Mutual invocation: anyone's gateway, from anywhere
+
+The previous sections were all about the phone calling others. The reverse holds too, and that is the real value of an overlay: **every node is both caller and callee.**
+
+#### Three directions
+
+| Direction | Typical use |
+|---|---|
+| **Phone → desktop / server** | SSH ops, dispatch long jobs, collect results |
+| **Desktop → phone's gateway** | write code at your desk, route the model through the phone's aggregation gateway (accounts already set up there) |
+| **Phone / desktop → gateway on the router** | the router is always on; hosting the gateway there saves power, and you can still use home quota when away |
+
+#### Why this matters
+
+**A gateway abstracts "whose account quota", not "which machine".** The accounts you set up on the phone are usable from the desktop the moment the gateway is reachable on the mesh — no second login, no second set of credentials to maintain.
+
+And the reverse: a gateway on the router runs 24/7 at low power, which makes it a sensible "shared ledger for the household"; the phone connects to it from anywhere.
+
+#### Measured ports and auth on this device
+
+```
+LISTEN  127.0.0.1:3080   ← DSH console, loopback only
+LISTEN  0.0.0.0:7864     ← gateway A, all IPv4 interfaces
+LISTEN  *:8790           ← gateway B, all interfaces (incl. IPv6)
+```
+
+```sh
+# no key and a wrong key are both rejected
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8790/v1/models
+# → 401
+```
+
+**Three things to keep straight**
+
+1. **The console (3080) on loopback only — correct.** It can drive the entire agent; it has no business being on the mesh.
+2. **The gateways (8790 / 7864) on all interfaces — intentional.** Being called by other devices is their purpose.
+3. **But "all interfaces" also means any network that can reach the machine can try.** So authentication is not optional.
+
+#### Four things required for cross-device calls
+
+| # | What | Why |
+|---|---|---|
+| 1 | **Enable API key checks** (turn off "no-key mode") | all-interface listening + no auth = anyone spends your quota |
+| 2 | **Confirm it is not reachable from the public internet** | nothing outside the virtual subnet should reach it |
+| 3 | **Clients use the virtual address**, e.g. `http://10.144.144.<n>:8790/v1` | fixed address, no config change when the network moves |
+| 4 | **One key per caller** | attribution when something goes wrong, and per-caller revocation |
+
+#### A concrete division of labour
+
+```
+gateway on the router (always on, low power)
+   ├─ shared by every device at home
+   └─ the phone connects to it when away
+        │
+gateway on the phone (portable, newest accounts)
+   ├─ the desktop connects to it when it needs current quota
+   └─ code on the desktop routes here instead of re-authenticating
+        │
+desktop (compute)
+   └─ long jobs, compiles, batch work — driven via SSH or an agent protocol
+```
+
+**There is no centre.** Use whoever is online, whichever account quota fits better — elasticity from an overlay plus multiple gateways, not from one machine being more powerful.
 
 ---
 ## Cooperating with a desktop agent
@@ -931,7 +1025,6 @@ du -sh ~/.npm
 2. **Verify hashes whenever you switch mirrors** — convenience is not worth an unverified binary
 3. **Go offline when installs keep failing** — splitting download from install beats fighting timeouts
 
----
 ### Step 1 · the chroot container module
 
 **What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android) (module id `auto_ubuntu`, ships an Ubuntu 26.04 ARM64 rootfs).

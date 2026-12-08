@@ -1758,7 +1758,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 | 항목 / Item | 값 / Reading | 명령 / Command |
 |---|---|---|
-| 커널 / Kernel | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
+| 커널 / Kernel | `6.12.38-android16-5` | `uname -r` |
 | 콘솔 대기 / Console listener | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
 | 에이전트 가동 / Agent uptime | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
 | 호스트 메모리 / Host memory | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
@@ -1780,7 +1780,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 ## 실측 영상 / A recorded run
 
-글 밖에 약 **2분**짜리 화면 녹화가 있습니다. 두 가지를 다룹니다.
+글 밖에 약 **2분**짜리 화면 녹화가 있습니다([보기](docs/video/demo-virtual-display.mp4)). 두 가지를 다룹니다.
 
 1. **검출 도구가 보는 환경 상태** —— 일반적인 환경 체커(Momo 등)를 돌려 이 기기가 어떻게 보이는지.
 2. **agent가 가상 화면에서 독서 앱을 여는 과정** —— 전 과정에서 메인 화면은 점유되지 않고, 조작은 보조 화면에서 일어납니다.
@@ -1811,9 +1811,12 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 연결이 된다는 것을 보여주는 데 2분이면 충분하지만, 전 경로가 안정적이라는 것을 보여주려면 턱없이 부족합니다 — 수십 개 앱, 수백 회 조작에서 무너지지 않아야 합니다. **이 영상의 위치는 "종이 위 설계가 아니다"이지, "이걸로 검수하라"가 아닙니다.**
 
-**저장소에 넣지 않는 이유 / Why not in the repo**
+**이 영상에 가한 처리 / What was done to it**
 
-약 77 MB입니다. git에 넣으면 clone할 때마다 짊어지게 되고, 처음 보는 사람에게만 가치가 있습니다. 보고 싶으면 연락 창구로.
+원본은 77 MB라, 그대로 넣으면 clone할 때마다 짊어지게 됩니다. 그래서 두 가지를 했습니다:
+
+- **2.5 MB로 재압축**: 원본은 83 fps(화면 녹화는 고프레임레이트로 찍힘)였습니다. 15 fps로 낮추니 부피가 30분의 1이 되고 화면 글자도 여전히 읽힙니다.
+- **커널 식별자 마스킹**: 영상 일부에 커널 버전과 커널 커밋 번호가 나옵니다. 특정 빌드로 역추적 가능한 지문이라 덮어씌웠습니다.
 
 ## 링크와 공유에 대하여 / On links and sharing
 

@@ -1715,7 +1715,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 | 项 / Item | 读数 / Reading | 命令 / Command |
 |---|---|---|
-| 内核 / Kernel | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
+| 内核 / Kernel | `6.12.38-android16-5` | `uname -r` |
 | 控制台监听 / Console listener | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
 | Agent 进程存活 / Agent uptime | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
 | 宿主内存 / Host memory | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
@@ -1750,7 +1750,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 上表是「静止的证据」，这一节是「动的证据」——同一台设备，同一个 agent，从头到尾跑一遍。
 
-约 **2 分钟**的录屏，内容两件事：
+约 **2 分钟**的录屏（[点击观看](docs/video/demo-virtual-display.mp4)），内容两件事：
 
 1. **检测工具下的环境表现** —— 用常见的环境检测工具（含 Momo 一类）跑一遍，看这台设备在它们眼里是什么状态。
 2. **agent 在虚拟屏打开一个阅读类 App** —— 全程主屏未被占用，操作发生在副屏。
@@ -1763,9 +1763,6 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 | agent 确实能在虚拟屏驱动一个真实 App | 所有 App 都能这样跑（部分应用拒绝在副屏运行） |
 | 主屏在整个过程中没有被占用 | 操作快（见下） |
 
-| The checker runs and the device is usable | that every check passes (results vary by tool and version) |
-| The agent really drives a real app on the virtual display | that every app behaves this way (some refuse secondary displays) |
-| The main screen stays untouched throughout | that it is fast (see below) |
 
 **关于速度，坦诚说 / On speed, honestly**
 
@@ -1779,11 +1776,6 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 | 注入 | 触摸事件 + 等待 UI 稳定 |
 | **串起来** | 一次「打开 → 找到入口 → 点进去」可能是十几个来回 |
 
-| Cold-starting the target app | seconds to tens of seconds depending on app size |
-| Screenshot per step | composing and encoding one virtual display |
-| Perception | UI-tree dump or OCR, a few hundred ms each |
-| Injection | the tap plus waiting for the UI to settle |
-| **Chained** | "launch → find entry → tap in" can be a dozen round trips |
 
 **所以它适合「我现在不想自己动手」，不适合「三秒内完成」。** 一个熟练的人手动点进去是五秒；agent 要几十秒。省下的不是时间，是你的注意力。
 
@@ -1791,9 +1783,14 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 录一段能证明「链路是通的」的视频，两分钟够；要证明「全链路都稳定」，两分钟远远不够——那需要在几十种 App、几百次操作里都不出问题。**这段视频的定位是「不是纸上谈兵」，不是「请照此验收」。**
 
-**为什么视频不在仓库里 / Why the clip is not in the repo**
+**关于这份视频的处理 / What was done to it**
 
-文件约 77 MB。放在 git 里会让每次 clone 都背上它，而它只对第一次看的人有价值。需要看的话，仓库的交流渠道里有。
+原片 77 MB，直接入库会让每次 clone 都背上它。所以做了两件事：
+
+- **压到 2.5 MB**：源片是 83 fps（录屏按高帧率生成），降到 15 fps 后体积只剩三十分之一，画面文字仍然清晰可读。
+- **遮住内核指纹**：片段里出现过内核版本号和内核 commit 号，那是能反查到具体编译产物的指纹，已打码。
+
+**It was recompressed from 77 MB to 2.5 MB, and the kernel identifiers were masked.**
 
 ---
 ## 关于链接与分享 / On links and sharing

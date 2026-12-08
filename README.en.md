@@ -1614,7 +1614,7 @@ This is documentation, so here are live readings taken from the machine itself �
 
 | Item | Reading | Command |
 |---|---|---|
-| Kernel | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
+| Kernel | `6.12.38-android16-5` | `uname -r` |
 | Console listener | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
 | Agent uptime | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
 | Host memory | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
@@ -1636,7 +1636,7 @@ How to read this:
 
 ## A recorded run
 
-Beyond the text, there is a roughly **two-minute** screen recording covering two things:
+Beyond the text, there is a roughly **two-minute** screen recording ([watch it](docs/video/demo-virtual-display.mp4)) covering two things:
 
 1. **How the environment looks to detection tools** — running a common environment checker (Momo and similar) against this device to see what it reports.
 2. **The agent opening a reading app on the virtual display** — the main screen stays untouched throughout; the work happens on the secondary one.
@@ -1667,9 +1667,12 @@ Beyond the text, there is a roughly **two-minute** screen recording covering two
 
 Two minutes is enough to show the chain works; it is nowhere near enough to prove the whole chain is stable across dozens of apps and hundreds of runs. **The clip says "this is not a paper design" — not "accept it on these grounds".**
 
-**Why the clip is not in the repo**
+**What was done to it**
 
-It is about 77 MB. Committing it makes every clone carry it, and it only matters to a first-time reader. Ask in the contact channel if you want to see it.
+The original is 77 MB; committing that makes every clone carry it. Two things were done:
+
+- **Recompressed to 2.5 MB.** The source was 83 fps (screen recorders emit high frame rates); at 15 fps the file is a thirtieth of the size and the on-screen text is still legible.
+- **Kernel identifiers masked.** The clip briefly shows a kernel version and kernel commit hash — fingerprints that can be traced back to a specific build. Those are covered.
 
 ## On links and sharing
 

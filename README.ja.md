@@ -1758,7 +1758,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 | 項目 / Item | 値 / Reading | コマンド / Command |
 |---|---|---|
-| カーネル / Kernel | `6.12.38-android16-5-g8c67d4274c0a-ab14275539-4k` | `uname -r` |
+| カーネル / Kernel | `6.12.38-android16-5` | `uname -r` |
 | コンソール待受 / Console listener | `LISTEN 127.0.0.1:3080  pid=22906 (node)` | `ss -ltnp \| grep 3080` |
 | エージェント稼働 / Agent uptime | `PID 22906  ELAPSED 02:55:38  RSS 726884 KB` | `ps -o pid,etime,rss,comm -p 22906` |
 | ホストメモリ / Host memory | `total 15141 MB  used 10336 MB  available 4804 MB` | `free -m` |
@@ -1780,7 +1780,7 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 ## 実測動画 / A recorded run
 
-文章の外に、約 **2 分**の画面録画があります。二つのことを扱っています。
+文章の外に、約 **2 分**の画面録画があります（[視聴する](docs/video/demo-virtual-display.mp4)）。二つのことを扱っています。
 
 1. **検出ツールから見た環境の状態** —— 一般的な環境チェッカー（Momo など）を走らせて、この端末がどう見えるか。
 2. **agent が仮想ディスプレイで読書アプリを開く** —— 全工程でメイン画面は占有されず、操作は副画面で起きます。
@@ -1811,9 +1811,12 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 繋がっていることを示すのに 2 分で足りますが、全経路が安定していることを示すには全く足りません——数十のアプリ、数百回の操作で崩れない必要があります。**この映像の位置づけは「机上の空論ではない」であって、「これで検収してください」ではありません。**
 
-**リポジトリに置かない理由 / Why the clip is not in the repo**
+**この映像に施した処理 / What was done to it**
 
-約 77 MB あります。git に入れると clone のたびに背負うことになり、しかも初見の人にしか価値がありません。見たい場合は連絡窓口で。
+原片は 77 MB あり、そのまま入れると clone のたびに背負うことになります。そこで二つやりました：
+
+- **2.5 MB に再圧縮**：元は 83 fps（画面録画は高フレームレートで吐く）でした。15 fps に落とすと体量は三十分の一になり、画面の文字も依然はっきり読めます。
+- **カーネル識別子をマスク**：映像の一部にカーネル版とカーネル commit 番号が出ます。これは特定のビルドに逆引きできる指紋なので、塗りつぶしました。
 
 ## リンクと共有について / On links and sharing
 

@@ -349,6 +349,46 @@ Two hard rules are baked into the implementation:
 Together that means: **it sees only the screen and app you explicitly point it at.** Chat, banking and photos on the main display are simply not in its viewfinder.
 
 ---
+#### The trap: a launch can silently fall back to the main screen
+
+This is a real incident on this device, where the target app **actually appeared on the user's phone**. It deserves its own section.
+
+**The symptom**: `am start --display <id>` does not fail when the id is stale. No error code, no warning — **it launches the activity on the main display instead.** You think it is running off-screen; it has already appeared in front of the user.
+
+**Why it is dangerous**: this command usually runs unattended. The user may be in a meeting, paying, or gaming — and the screen gets taken over by an app.
+
+**The only reliable approach** is to verify both before and after, treating "the command returned" and "it is actually on the target display" as two different facts:
+
+```sh
+# 1) before: confirm the target display exists and is not 0 (main)
+dumpsys SurfaceFlinger --display-id | grep -E "Display [0-9]+"
+#    the id must exist and be >= 1
+
+# 2) launch
+am start --display <id> -n <pkg>/.<Activity>
+
+# 3) after: check both sources
+dumpsys activity activities | grep -A3 "Display #<id>"
+#    the target display's top activity must be the target package
+dumpsys activity activities | grep -A3 "Display #0"
+#    the MAIN display's top must NOT be the target package
+
+# 4) if the package landed on display 0:
+am force-stop <pkg>        # take it back immediately
+```
+
+**Four checks; missing any one means it is not a success:**
+
+| # | Check | What failure means |
+|---|---|---|
+| 1 | display id exists and ≥1 | stale id — `am start` falls back to the main screen |
+| 2 | target display top == target package | did not start, or started elsewhere |
+| 3 | main display top ≠ target package | **leaked in front of the user** — force-stop now |
+| 4 | target process alive | started, then crashed |
+
+**So do not put `am start --display` straight into a script.** This setup wraps it in a launcher that runs all four checks and rolls back on any failure. Typing the command by hand keeps you alert; once it is in a script, nobody reads the output anymore.
+
+
 ## The virtual display as a debug sandbox
 
 Ordering food is the entry-level example. The real value is this: **debugging an app and using the phone become two separate activities.**
@@ -565,6 +605,74 @@ Each of these is a real use on this device, with addresses and identifiers maske
 Following the method above, the path should be: install the EasyTier client on the NAS, join the same mesh, get a fixed virtual address, reach it by `ssh` or a web panel. The hard part is not the overlay but **the NAS permission model**: most consumer NAS SSH is disabled by default, and when enabled it is usually limited to the admin account — which is rarely the right account to hand to automation.
 
 If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account** — create a separate one with read-only or directory-scoped access.
+
+### EasyTier on boot: what actually has to happen
+
+The failure mode that bites is not "cannot connect" — it is "it did not come up after reboot, and you noticed three days later". This is the actual arrangement here.
+
+#### Who starts it
+
+**The chroot-side service list — not systemd, not the host-side watchdog.** Every service inside the chroot (EasyTier, DSH, gateways…) is handled by one list:
+
+```sh
+# the corresponding entry in /root/chroot-startup.sh (structure, not verbatim)
+pidof easytier-core >/dev/null 2>&1 \
+  || ip -4 addr show tun0 2>/dev/null | grep -q "<virtual-ip>"
+```
+
+Liveness uses **two signals**: the process exists, or the TUN interface carries the expected address. Process-only checks get fooled by "process alive, tunnel dead".
+
+#### Two things before starting
+
+```sh
+# 1) TUN device permissions — without them easytier fails with an unclear error
+chmod 666 /dev/tun /dev/net/tun 2>/dev/null
+
+# 2) add a policy route (critical, see below)
+ip rule add to <virtual-subnet> lookup main pref 1000 2>/dev/null
+```
+
+**The second one is the most overlooked.** Android's network daemon applies a default route to the virtual subnet, so packets addressed to a virtual IP leave through the Wi-Fi gateway — the symptom is **tunnel up, every peer unreachable**.
+
+The rule does not survive a reboot, so it is re-added on every start. The guard makes it idempotent:
+
+```sh
+ip rule show | grep -q "to <virtual-subnet> lookup main" || ip rule add ...
+```
+
+#### Log cap
+
+The client logs by default; unattended for months it can fill the partition:
+
+```sh
+easytier-core -c <config> \
+  --console-log-level off \
+  --file-log-level info \
+  --file-log-dir <logdir> \
+  --file-log-size 5 \
+  --file-log-count 1
+```
+
+Result: one live log (≤5 MB) plus one rotated file (≤5 MB) — a hard 10 MB ceiling.
+
+**Three measured traps**
+
+| Trap | Symptom | Fix |
+|---|---|---|
+| Same-named TOML field in the config file | silently ignored | **CLI flags only** for these |
+| `file-log-count = 0` | looks like "keep nothing", actually "no rotation" | use `1` |
+| `( nohup ... & )` without stdin redirect | the list hangs or times out | must be `< /dev/null` |
+
+The third is the nastiest: when the list is fed to `sh -s`, the backgrounded child inherits the pipe's read end, so the outer command never sees EOF. It looks like "autostart did not run"; it actually hung halfway.
+
+#### A single switch, no uninstall
+
+```sh
+touch ~/.easytier_autostart.off    # disable autostart
+rm ~/.easytier_autostart.off       # restore
+```
+
+A file switch beats commenting out a line: while debugging you do not have to remember to revert it.
 
 ### Boundaries
 
@@ -1524,6 +1632,43 @@ How to read this:
 **On whether this is real.** I am not going to prove anything with screenshots — screenshots can be edited, text can be invented. There is exactly one way to verify this stack: **build it on your own device.** The table above exists only as a reference baseline — if this form factor really runs on a OnePlus Ace 6T, its readings look like this.
 
 ---
+
+### A recorded run
+
+Beyond the text, there is a roughly **two-minute** screen recording covering two things:
+
+1. **How the environment looks to detection tools** — running a common environment checker (Momo and similar) against this device to see what it reports.
+2. **The agent opening a reading app on the virtual display** — the main screen stays untouched throughout; the work happens on the secondary one.
+
+**What it shows**
+
+| Proves | Does not prove |
+|---|---|
+| The checker runs and the device is usable | that every check passes (results vary by tool and version) |
+| The agent really drives a real app on the virtual display | that every app behaves this way (some refuse secondary displays) |
+| The main screen stays untouched throughout | that it is fast (see below) |
+
+**On speed, honestly**
+
+**Opening that reading app is slow.** Not because "the model is thinking" — every layer costs:
+
+| Stage | Cost |
+|---|---|
+| Cold-starting the target app | seconds to tens of seconds depending on app size |
+| Screenshot per step | composing and encoding one virtual display |
+| Perception | UI-tree dump or OCR, a few hundred ms each |
+| Injection | the tap plus waiting for the UI to settle |
+| **Chained** | "launch → find entry → tap in" can be a dozen round trips |
+
+**So it suits "I do not want to do this myself right now", not "do it within three seconds".** A practiced human taps through in five seconds; the agent takes tens. What you save is attention, not time.
+
+**Why only one clip**
+
+Two minutes is enough to show the chain works; it is nowhere near enough to prove the whole chain is stable across dozens of apps and hundreds of runs. **The clip says "this is not a paper design" — not "accept it on these grounds".**
+
+**Why the clip is not in the repo**
+
+It is about 77 MB. Committing it makes every clone carry it, and it only matters to a first-time reader. Ask in the contact channel if you want to see it.
 
 ## On links and sharing
 

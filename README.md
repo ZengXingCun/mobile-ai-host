@@ -2,8 +2,6 @@
 
 **把一台一加改成了能跑 AI 的 Linux 工作站 —— 现在它是我唯一的手机。**
 
-**I turned a OnePlus into an AI-capable Linux workstation — and now it is the only phone I carry.**
-
 > 一台 root 过的 Android 手机，跑着完整的 Ubuntu chroot、AI Agent 运行时与本地记忆体系。
 > A rooted Android phone running a full Ubuntu chroot, an AI agent runtime, and a local memory system.
 
@@ -106,8 +104,6 @@
 
 **这张图回答「一台手机能干什么」。** 三段式：宿主提供权限、chroot 提供完整 Linux、DSH 在 chroot 里干活。虚拟屏让 agent 有独立工作台，不占你的主屏。
 
-**This diagram answers "what can one phone do".** Three stages: host provides privilege, chroot provides a full Linux, DSH works inside it. The virtual display keeps your main screen yours.
-
 ### 图二 · 多设备 / Diagram 2 · several machines
 
 ```
@@ -129,8 +125,6 @@
 ```
 
 **这张图回答「这些设备怎么协作」。** 三个要点：
-
-**This diagram answers "how these machines cooperate".** Three points:
 
 1. **画的是手机视角，实际拓扑是 mesh。** 任意两个节点都能直达，不是必须以手机为中心——画成星型只是为了好读。
 2. **双向。** 手机能调路由器、服务器、桌面；桌面也能调手机的模型网关。方向取决于那一刻谁需要什么，没有「主机 / 从机」之分。
@@ -166,8 +160,6 @@
 | 模型层 / Models | 本地聚合网关，多源接入 / local aggregation gateway, multi-source | 模型自由、可切换 / model freedom, swappable |
 
 **注意「网络层」在架构里的位置。** 它不是手机内部的一层，而是**手机伸出去的那条臂**。没有它，这台设备只是一台很强的单机；有了它，它才是控制面。
-
-**Note where the network layer sits.** It is not a layer inside the phone — it is **the arm the phone extends outward**. Without it this is a very capable single machine; with it, it is a control plane.
 
 ---
 
@@ -251,8 +243,6 @@ agent 要「看见」并点击，靠的不是模型直接看图，而是四级�
 
 **前三层合计约 3.5 MB，能覆盖 90% 以上的界面操作。** 第四层默认根本不加载——只在真的需要时载入，单次任务单次加载，任务结束立刻卸载。
 
-**Tiers 1–3 together are about 3.5 MB and cover over 90% of UI interactions.** Tier 4 is not loaded by default; when it is, it is loaded for a single task and unloaded immediately after.
-
 这就是为什么它能跑在手机上：**大部分时候它根本没在跑模型，只是在读控件树。**
 
 ### 模型的生命周期：为什么它不常驻内存 / Model lifecycle: why nothing stays resident
@@ -285,8 +275,6 @@ agent 要「看见」并点击，靠的不是模型直接看图，而是四级�
 
 **为什么必须六步都做。** 只 kill 进程，GPU/OpenCL 句柄可能还挂着；只 munmap 权重，推理线程还活着；不清 KV Cache，下一次加载会从脏状态开始。**任何一步跳过，表现都是「卸载了但内存没回来」**，而这种泄漏在手机上是致命的——你只有十几 GB，不是六十四。
 
-**Why all six.** Kill the process and GPU/OpenCL handles may persist; unmap the weights and threads still live; skip the KV cache and the next load starts dirty. **Skip any step and the symptom is "unloaded but memory never came back"** — fatal on a phone with 12–16 GB, not 64.
-
 #### 泄漏怎么判定、怎么止损 / How leaks are detected and contained
 
 | 判据 / Criterion | 阈值 / Threshold | 动作 / Action |
@@ -296,8 +284,6 @@ agent 要「看见」并点击，靠的不是模型直接看图，而是四级�
 | 连续 / consecutive | 3 次 | 该后端直接禁用，直到手工修复 / backend disabled until fixed manually |
 
 **连续三次就熔断，不是「再试一次看看」。** 熔断状态写到 `state/audit/backend_disabled.json`，此后该后端的 `load` 直接返回 `model_unavailable`，直到你手工删掉这个文件。一个会泄漏的后端持续被调用，最终会把整台设备的可用内存吃光——那时候出问题的不是 agent，是你正在用的其他应用。
-
-**Three strikes and the backend is cut off** — not "try once more". A leaking backend that keeps getting called will eventually eat all available memory, and what breaks then is not the agent but everything else you were using.
 
 #### 那个 30 秒的兜底，不是系统看门狗 / The 30-second backstop is not the system watchdog
 
@@ -310,8 +296,6 @@ $SK/scripts/runner.py watchdog --idle-timeout 30   # load 时自动拉起，unlo
 它不依赖系统的低内存终止机制（LMK），也不指望用户手动清后台——**空闲了就自己还回去，这是契约的一部分，不是优化项。**
 
 **命名上必须分清，否则会查错地方：**
-
-**The name must not be confused — otherwise you will debug the wrong thing:**
 
 | 组件 / Component | 是什么 / What | 管什么 / Scope |
 |---|---|---|
@@ -348,8 +332,6 @@ $SK/scripts/runner.py watchdog --idle-timeout 30   # load 时自动拉起，unlo
 
 **门槛动作要留给人。** 付款这一步不该由 agent 替你按——它把界面停在那里，你切过去看一眼，自己点。
 
-**Keep the irreversible step human.** The agent should not press "pay". It parks the UI there, you switch over, look, and tap it yourself.
-
 ### 性能与代价（诚实）/ Performance and cost (honest)
 
 | 项 / Item | 实测 / Measured | 说明 / Note |
@@ -360,8 +342,6 @@ $SK/scripts/runner.py watchdog --idle-timeout 30   # load 时自动拉起，unlo
 | 发热 / heat | 连续操作十几分钟会明显变热 | 这是双屏合成的物理代价，不是软件缺陷 |
 
 **它不快。** 一次点外卖从搜索到结算大概半分钟到一分半，取决于页面复杂度和图片加载。这适合「我现在没空，你帮我搞定」，不适合「三秒内抢到」。
-
-**It is not fast.** A full order takes thirty seconds to a minute and a half. This suits "I am busy, handle it" — not "get it within three seconds".
 
 ### 不适合拿它做的事 / What not to use it for
 
@@ -384,6 +364,50 @@ $SK/scripts/runner.py watchdog --idle-timeout 30   # load 时自动拉起，unlo
 
 这两条合起来的意思是：**它能看见的，只有你明确让它看的那块屏、那个应用。** 主屏上的聊天、银行、相册，不在它的取景框里。
 
+#### 一个必须知道的坑：启动会静默回落到主屏 / The trap: a launch can silently fall back to the main screen
+
+这是本机踩过、并且**真的弹到过用户手机上**的一次事故，值得单独写。
+
+**现象**：`am start --display <id>` 在 display id 失效时不报错。它不返回错误码、不打印警告，**直接把 Activity 启动到主屏**。你以为它在副屏跑着，实际上它已经在用户面前弹出。
+
+**为什么危险**：这条命令通常在无人值守时执行。用户可能在开会、在付钱、在打游戏，屏幕突然被一个 App 顶掉。
+
+**唯一可靠的做法**是**启动前后都校验**，把「命令成功」和「真的在目标屏上」当成两件不同的事：
+
+```sh
+# ① 启动前：确认目标 display 存在，且不是 0（主屏）
+dumpsys SurfaceFlinger --display-id | grep -E "Display [0-9]+"
+#    display id 必须是已存在的、且 ≥1
+
+# ② 启动
+am start --display <id> -n <pkg>/.<Activity>
+
+# ③ 启动后：双源校验
+dumpsys activity activities | grep -A3 "Display #<id>"
+#    目标屏的 top activity 必须是目标包
+dumpsys activity activities | grep -A3 "Display #0"
+#    主屏的 top activity 必须 **不是** 目标包
+
+# ④ 一旦发现目标包跑到 display 0：
+am force-stop <pkg>        # 立刻收回
+```
+
+**四条判据，缺一条都不算成功：**
+
+| # | 检查 / Check | 失败含义 / What failure means |
+|---|---|---|
+| 1 | display id 存在且 ≥1 | id 失效，`am start` 会回落主屏 |
+| 2 | 目标屏 top == 目标包 | 根本没起来，或起在别处 |
+| 3 | 主屏 top ≠ 目标包 | **已泄漏到用户面前**，立即 force-stop |
+| 4 | 目标包进程存活 | 起来后立刻崩了 |
+
+| 1 | display id exists and ≥1 | stale id → `am start` falls back to the main screen |
+| 2 | target display top == target package | did not start, or started elsewhere |
+| 3 | main display top ≠ target package | **leaked in front of the user** — force-stop now |
+| 4 | target process alive | started, then crashed |
+
+**所以不要把 `am start --display` 直接写进脚本。** 本机的做法是包一层启动器（`vdctl.sh launch`），把上面四步封在同一个函数里，任何一步不通过就回滚并报错。手打命令时人是清醒的，写进脚本后没有人再看输出。
+
 ---
 ## 虚拟屏当调试沙箱：hook 与抓包，主屏照常 / The virtual display as a debug sandbox
 
@@ -404,8 +428,6 @@ $SK/scripts/runner.py watchdog --idle-timeout 30   # load 时自动拉起，unlo
 
 **根本原因和点外卖那节相同**：虚拟屏是独立 Display，输入事件带 displayId，走两条互不相交的队列。你在主屏玩《王者》，agent 在副屏上点 Frida 脚本的按钮，两边都不知道对方存在。
 
-**Same reason as the food-ordering section**: a virtual display is an independent Display; input events carry a displayId and travel two queues that never intersect.
-
 ### hook 链路 / The hook chain
 
 Frida 附着的是**进程**，不是屏幕——所以这两件事天然解耦：进程跑在虚拟屏上，hook 就从主屏这边下。
@@ -421,8 +443,6 @@ su -c '/data/local/tmp/frida-server --version'
 ```
 
 **这几样工具多半不是预装的，先确认再写脚本：**
-
-**These tools are usually not pre-installed — check before you script anything:**
 
 ```sh
 command -v frida tshark mitmproxy tcpdump    # 空的那几个先装/先推
@@ -443,19 +463,13 @@ frida -U -n com.target.app -l /root/hooks/trace.js
 
 **为什么用 attach 而不是 spawn。** `frida -f <包名>` 是「先 spawn 再续命」，spawn 出来的进程落在默认显示上——你就又回到主屏了。先 `am start --display` 把界面放好，再按名字 attach，屏幕归属才受控。
 
-**Why attach, not spawn.** `frida -f` spawns the process on the default display, putting you right back on the main screen. Start it with `am start --display` first, then attach by name — that keeps display ownership under control.
-
 **早挂 hook 的时机问题。** attach 模式下，进程到你能挂上去之间有一段空窗，App 最早的初始化逻辑（加固壳、证书校验、风控 SDK）可能已经跑完了。要抓这些，只能 spawn——那就得接受它在主屏启动，或者用模块把默认 display 改掉。
-
-**The early-hook window.** With attach there is a gap between process start and your script loading; the earliest init (packers, certificate checks, risk SDKs) may already be done. Catching those requires spawn — which means accepting the main display, or redirecting the default display by other means.
 
 ### 抓包链路 / The capture chain
 
 两条路，按「要不要在运行时看」选：
 
 **路线 A · pcap 离线分析（最省事，不影响 App 代理设置）**
-
-**Path A · offline pcap analysis** — least invasive; the app's proxy settings are untouched.
 
 ```sh
 # tcpdump 在 Android 上通常没有，推一个 aarch64 静态版进去
@@ -476,8 +490,6 @@ pcap 落在 `/data/local/tmp`，chroot 内直接可读——不必 `adb pull` �
 优点：App 完全不知道被观察，改动最小。缺点：只能看到 TLS 密文，除非配合下一条路线解出明文。
 
 **路线 B · chroot 内跑代理，在线看明文**
-
-**Path B · a proxy inside the chroot for live plaintext**
 
 chroot 与 Android **共享网络命名空间**，所以 chroot 里监听 8080，设备上的 App 设代理为 `127.0.0.1:8080` 就能直接连上——不需要任何端口转发。
 
@@ -504,8 +516,6 @@ mitmproxy -p 8080 --set confdir=/root/.mitmproxy
 
 **能同时做，但不建议长时间同时做。** 真实用法是：把目标 App 放在虚拟屏跑着（它是静态的，只占内存），你在主屏干自己的事；需要看 hook 输出时切过去看一眼，看完切回来。**不是让 agent 全程满负荷跑，而是让它在你不在的时候慢慢跑。**
 
-**You can do it all at once; you should not do it for hours.** The real pattern: park the target app on the virtual display (it is static, just memory), do your own thing on the main screen, switch over when you want to read hook output. **Not the agent running flat out — the agent running while you are elsewhere.**
-
 ### agent 能自动做到什么程度 / How far the agent can automate this
 
 | 能 / Can | 不能 / Cannot |
@@ -518,13 +528,9 @@ mitmproxy -p 8080 --set confdir=/root/.mitmproxy
 
 **边界在「判断」上，不在「操作」上。** 操作可以自动化，判断不能——它不知道你这次到底想找什么。
 
-**The boundary is judgment, not operation.** Operations automate fine; judgment does not — it does not know what you are actually looking for.
-
 ### 一条硬约束 / One hard rule
 
 **`target_display` 由你指定。** agent 不会自己去猜「哪块屏是目标」，也不会在你没让它看的时候读取任何界面。这是实现里的硬约束，不是建议。
-
-**You specify `target_display`.** The agent does not guess which screen is the target, and does not read any UI you have not pointed it at. This is enforced in the implementation, not suggested.
 
 ---
 ## 远程控制：手机就是随身的运维终端 / Remote control: the phone as a pocket ops terminal
@@ -559,8 +565,6 @@ easytier-cli node
 
 **这台设备同时是客户端和中继候选。** 每个节点都监听同一组端口，谁先连上谁就承担转发——没有「服务器」和「客户端」的角色划分，只有拓扑上的远近。
 
-**This device is simultaneously a client and a relay candidate.** Every node listens on the same ports; whoever connects first forwards for the rest. There is no server/client role split, only topological distance.
-
 配置文件在 `/etc/easytier/config.toml`，结构很简单：
 
 ```toml
@@ -573,8 +577,6 @@ uri = "tcp://<other-node>:11010"   # 至少一个已知对端，其余靠发现
 ```
 
 **为什么关掉 DHCP。** 你要的是一个永远不变的地址，用来写进 `~/.ssh/config`。DHCP 分出来的地址会变，每次变都要改配置。
-
-**Why disable DHCP.** You want an address that never changes, so it can live in `~/.ssh/config`. DHCP-assigned addresses move, and every move means editing config.
 
 ### 私钥放在哪里、怎么用 / Where the key lives, how it is used
 
@@ -630,18 +632,87 @@ Host <server-alias>
 
 **为什么这件事对这套形态意义重大。** 因为 agent 现在能操作的不只是这台手机——它能 SSH 到路由器改配置、到服务器重启服务。**手机从「终端」变成了「控制面」**，而你手上只有一个能装进口袋的东西。
 
-**Why this matters for the form factor.** The agent no longer operates just this phone — it can SSH to the router to change config, to the server to restart a service. **The phone turns from a terminal into a control plane**, and what you carry is one pocket-sized device.
-
 ### 家庭 NAS / Home NAS
 
 **这一项本文没有实测。** 写在这里是因为它是同一套方法的自然延伸，不是因为它被验证过。
-
-**This one is not tested here.** It appears because it is the natural extension of the same method, not because it has been verified.
 
 按前几节的方法推，路径应该是：NAS 上装 EasyTier 客户端 → 加入同一张网 → 拿到固定虚拟地址 → 手机用 `ssh` 或 Web 面板访问。难点不在组网，在**NAS 的权限模型**：多数家用 NAS 的 SSH 默认关闭，开启后也常限制到管理账号，而管理账号通常不适合给自动化用。
 
 如果你要试：**先在备用设备或虚拟机里验证完再碰生产 NAS**，并且**不要给 agent 管理账号**，另建一个只读或限定目录的账号。
 
+### EasyTier on boot: what actually has to happen
+
+组网最容易出问题的不是「连不上」，而是「重启之后它没起来，而你三天后才发现」。这一节是本机的实际自启配置。
+
+#### 谁负责拉起 / Who starts it
+
+**chroot 内的服务清单，不是 systemd，也不是手机侧的看门狗。** 本机所有 chroot 内部服务（EasyTier、DSH、网关……）都由同一份清单统一负责：
+
+```sh
+# /root/chroot-startup.sh 中的对应条目（结构示意）
+pidof easytier-core >/dev/null 2>&1 \
+  || ip -4 addr show tun0 2>/dev/null | grep -q "<virtual-ip>"
+```
+
+判活用的是**双判据**：进程在，或者 TUN 接口拿到了预期地址。只判进程会被「进程活着但隧道断了」骗过去。
+
+#### 拉起前必须做的两件事 / Two things before starting
+
+```sh
+# ① TUN 设备权限——不给权限，easytier 起不来且报错含糊
+chmod 666 /dev/tun /dev/net/tun 2>/dev/null
+
+# ② 补一条策略路由（关键，见下）
+ip rule add to <virtual-subnet> lookup main pref 1000 2>/dev/null
+```
+
+**第二条是这套配置里最容易被忽略的一条。** Android 的网络管理（netd）会给虚拟网段套上默认路由，导致「包发往虚拟地址，却走了 Wi-Fi 默认网关」，表现为**隧道通了但连不上任何节点**。
+
+这条规则**重启即失效**，所以每次拉起前都要补。判重是幂等的：
+
+```sh
+ip rule show | grep -q "to <virtual-subnet> lookup main" || ip rule add ...
+```
+
+#### 日志上限 / Log cap
+
+客户端默认会写日志，长期无人值守能把分区写满。本机的做法是固定上限：
+
+```sh
+easytier-core -c <config> \
+  --console-log-level off \
+  --file-log-level info \
+  --file-log-dir <logdir> \
+  --file-log-size 5 \
+  --file-log-count 1
+```
+
+效果：`easytier.log`（≤5 MB）+ `easytier.log.1`（≤5 MB），总量硬顶 10 MB。
+
+**三个实测踩过的坑 / Three measured traps**
+
+| 坑 / Trap | 现象 / Symptom | 正解 / Fix |
+|---|---|---|
+| 同名 TOML 字段写进配置文件 | 不生效，静默忽略 | **只认 CLI 参数**，日志相关全部写在命令行 |
+| `file-log-count = 0` | 以为是「不保留」，实际是「不轮转」 | 用 `1`：保留一份轮转文件 |
+| 拉起命令写成 `( nohup ... & )` 未重定向 stdin | 清单卡住或超时 | 必须 `< /dev/null`，否则会继承父进程的读端 |
+
+| Same-named TOML field in the config file | silently ignored | **CLI flags only** for these |
+| `file-log-count = 0` | looks like "keep nothing", actually "no rotation" | use `1` |
+| `( nohup ... & )` without stdin redirect | the list hangs or times out | must be `< /dev/null` |
+
+第三条尤其隐蔽：清单如果是以「把脚本喂给 `sh -s`」的方式执行的，后台进程会继承那个管道的读端，导致外层永远等不到 EOF。表现是「开机自启看起来没跑」，实际是卡在了半路。
+
+#### 一个开关，不用卸载 / A single switch, no uninstall
+
+```sh
+touch ~/.easytier_autostart.off    # 关掉自启
+rm ~/.easytier_autostart.off       # 恢复
+```
+
+留一个文件开关，比「去配置文件里注释掉一行」可靠——排查问题时不需要记得改回来。
+
+---
 ### 边界 / Boundaries
 
 - **只连你自己的设备。** 这张网里应该是你的路由器、你的服务器。不要往里加别人的东西，也不要连不属于你的网络。
@@ -675,8 +746,6 @@ Host <server-alias>
 #### 为什么这有意义 / Why this matters
 
 **网关是「谁的账号额度」的抽象，不是「哪台机器」的抽象。** 你在手机上配好的那套账号，只要网关在网里可达，桌上的电脑就能直接用——不用在电脑上再登一遍、再维护一套凭证。
-
-**A gateway abstracts "whose account quota", not "which machine".** The accounts you set up on the phone are usable from the desktop the moment the gateway is reachable on the mesh — no second login, no second set of credentials to maintain.
 
 反过来也一样：路由器上的网关常年开着、功耗低，适合当「全家共用的一本账」；手机在外面时直接连它就完事。
 
@@ -731,8 +800,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **没有一个中心。** 谁在线就用谁，谁的账号额度更合适就用谁——这是覆盖网络 + 多个网关组合出来的弹性，不是某台机器算力更强。
 
-**There is no centre.** Use whoever is online, whichever account quota fits better — elasticity from an overlay plus multiple gateways, not from one machine being more powerful.
-
 ---
 
 ## 和桌面端 agent 协同：躺床上蹬模型 / Cooperating with a desktop agent
@@ -753,8 +820,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **结论不是「谁替代谁」，而是各干各的：手机负责判断和下令，桌面负责出力气。**
 
-**The conclusion is not "one replaces the other" but a division of labour: the phone decides and instructs, the desktop supplies the muscle.**
-
 ### 三种协同方式 / Three ways to cooperate
 
 | 方式 / Mode | 链路 / Link | 适合 / Use when |
@@ -768,8 +833,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 | **relay between two agents** | phone agent splits the task → desktop agent executes → results come back | long jobs, overnight runs |
 
 **第二种是这套形态的关键。** 桌面端跑一个 DSH 实例出来，手机端通过远程控制连过去——发消息、读回复、看状态，和在本机操作没有区别。这时候你躺在床上用手机，实际执行的是桌面的十几核。
-
-**The second one is the crux.** Run a DSH instance on the desktop, connect to it from the phone over a remote-control channel — send messages, read replies, check state, with no difference from operating locally. You are lying in bed on the phone; the work runs on the desktop's dozen cores.
 
 ### 一个真实的用法 / One real pattern
 
@@ -791,8 +854,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **全程你只做了两次判断。** 中间那 20 分钟你在睡觉，或者在刷视频。**这才是「蹬模型」的实际含义——不是你在用力，是任务在跑，你只在关键节点点头。**
 
-**You made two judgments in the whole loop.** The twenty minutes in between you were asleep, or watching videos. **That is what "kicking the model along" actually means — not you exerting effort, but the task running while you nod at the key points.**
-
 ### 会话记忆也跟着走 / Memory follows you
 
 协同的一个副作用很有价值：**手机端的记忆层里存着「上次桌面做了什么」**。第二天你在手机上问「昨天那个分类跑完了吗」，它答得出来，因为结果已经写进记忆。
@@ -809,8 +870,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 | 权限 / permissions | 桌面端的 agent 有桌面的全部权限，**确认动作要留给人** |
 
 **最容易出问题的是第四项。** 桌面 agent 能删文件、能跑脚本、能改配置。手机端发出的指令如果一路自动执行到底，一个理解偏差就是一次事故。**所以协同设计里必须有一个「停下来问」的环节**——不是每次，但关键动作必须有。
-
-**The fourth one is where things go wrong.** A desktop agent can delete files, run scripts, change config. If a phone-side instruction executes end-to-end unattended, one misunderstanding is one incident. **So the design must include a "stop and ask" step** — not every time, but for anything consequential.
 
 ### 和上一节的关系 / How it relates to the previous section
 
@@ -830,8 +889,6 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 三项都先在工程上站得住：可备份、可审计、可复现。副作用是「环境基线不再是所有人默认的那一套」——部分以默认基线为锚点的应用，在这个环境下不再产生误判，于是日常应用与工作站**并存于同一台设备**，支付、扫码与 Ghidra 编译互不干扰。
 
 **这三项的意义在于「成品形态」**：做完之后，它不再是一台「装了奇怪东西的测试机」，而是一台日常主力——该付的款能付、该扫的码能扫、该跑的编译能跑，同一台设备上同时成立。这才是这套形态的终点，不是折腾本身。
-
-**What these three decisions are really for is the finished form**: afterwards it is no longer "a test phone with odd things installed" but an everyday primary device — payments go through, codes scan, builds compile, all on the same phone at the same time. That is the end state, not the tinkering.
 
 详细做法见下文「组装流程细化」§4。
 
@@ -916,15 +973,11 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **为什么是这个顺序**：第 1–4 步只动 chroot 内部，出错不影响宿主，随时可整个删掉重来。第 5 步开始动宿主侧的服务与入口，出错影响整机。**把风险分层，先做能轻松撤销的部分。**
 
-**Why this order**: steps 1–4 touch only the inside of the chroot — mistakes there leave the host untouched and can be wiped wholesale. From step 5 you start touching host-side services and entry points, where mistakes affect the whole device. **Layer the risk: do the easily-reversible part first.**
-
 ---
 
 ### 前置 · 网络与依赖获取 / Prerequisite · network and dependency sources
 
 **这一节必须放在第一步之前读。** 部署过程要从三类地址取东西，而这三类地址在不同网络环境下的可达性差别很大——同一条命令，在一台机器上十秒跑完，在另一台上可能几分钟超时。先确认能不能取到，再谈装。
-
-**Read this before step 1.** Deployment pulls from three kinds of hosts, and reachability varies enormously between networks — the same command that takes ten seconds on one machine can time out on another. Establish that you can fetch before you install.
 
 | 要取的东西 / What | 默认地址 / Default | 用途 / Used for |
 |---|---|---|
@@ -1001,8 +1054,6 @@ https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/node-v22.19.0-linux
 
 **下载完必须校验。** 镜像站理论上可能滞后或被误同步，hash 是最省事的验证手段：
 
-**Always verify after downloading.** Mirrors can lag or be mis-synced; the hash is the cheapest check:
-
 ```sh
 # 取官方校验清单（或其镜像副本）
 curl -fsSL https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v22.19.0/SHASUMS256.txt -o SHASUMS256.txt
@@ -1036,15 +1087,11 @@ npm config get registry
 
 **装完之后建议改回官方源**，否则以后所有 npm 操作都会走镜像，版本可能滞后于上游：
 
-**Switch back to the official registry afterwards** — otherwise every later npm operation goes through the mirror and can lag upstream:
-
 ```sh
 npm config set registry https://registry.npmjs.org
 ```
 
 **用镜像时，`npx` 和 `dsh plugin add` 也要带同样的源**，否则会出现「包装好了但插件拉不下来」的半成品状态：
-
-**Mirror mode must cover `npx` and `dsh plugin add` too**, or you get the half-installed state where the package is in place but plugins will not fetch:
 
 ```sh
 export npm_config_registry=https://registry.npmmirror.com
@@ -1113,8 +1160,6 @@ npm i -g --offline /data/local/tmp/ai-host-offline/deepseek-ai-dsh-*.tgz
 - `npm pack` 打出的 tgz **只含该包本身**，不含它的依赖。依赖需要在可达环境里一并 `npm pack`，或干脆把整个 `node_modules` 目录拷过来。
 - 离线装的版本是**你打包那天的版本**。以后要升级，必须重新走一次下载流程。这正是「在线装」更省心的原因——能联网时优先在线。
 
-**Two caveats for the offline path:**
-
 - `npm pack` produces a tarball of **that package only**, not its dependency tree. Pack the dependencies too, or copy the whole `node_modules` over.
 - The offline install is **the version you packed that day**. Upgrading means repeating the download. That is exactly why online is preferable when it works.
 
@@ -1124,16 +1169,12 @@ npm i -g --offline /data/local/tmp/ai-host-offline/deepseek-ai-dsh-*.tgz
 
 **时间不同步会让 HTTPS 直接失败。** 证书校验依赖系统时间，chroot 刚起来时时钟可能还没对齐，表现为「所有 https 请求莫名失败」。先对一次时：
 
-**Clock skew breaks HTTPS outright.** Certificate validation depends on system time; a freshly booted chroot can be off, and the symptom is "every https request fails for no reason":
-
 ```sh
 date -u                          # 看当前 UTC 时间
 # 若偏差明显（几分钟以上），在宿主侧开启自动对时后再进 chroot
 ```
 
 **磁盘空间按倍数预留，不要贴着余量装。** rootfs 解压 + Node + npm 缓存 + DSH 依赖，实际占用会显著超过各文件的下载体积。装之前先看：
-
-**Plan for multiples, not for the download sizes.** rootfs extraction + Node + npm cache + DSH dependencies use far more than the file sizes suggest:
 
 ```sh
 df -h /data /opt
@@ -1143,11 +1184,7 @@ df -h /data /opt
 
 **编译类操作要插电。** 装依赖、解压大文件、跑首次索引都会持续吃电，中途掉电可能留下半损坏的目录。这类操作几十分钟就完，插着电做。
 
-**Plug in for anything compile-like.** Installing dependencies, extracting large trees and first-run indexing all draw sustained power; a mid-way power loss can leave a half-written directory.
-
 **SELinux 与挂载权限**：chroot 内的 `/sdcard` 绑定目录权限可能与预期不同，表现为「文件在但读不了」。检查：
-
-**SELinux and mount permissions**: the bind-mounted `/sdcard` inside a chroot can have unexpected permissions, showing up as "the file is there but unreadable":
 
 ```sh
 ls -ld /sdcard /data/local/tmp
@@ -1157,8 +1194,6 @@ id
 必要时把临时文件放到 `/data/local/tmp`（宿主侧可写、chroot 也能访问），而不是依赖 `/sdcard`。
 
 **npm 缓存会悄悄吃掉几个 GB。** 空间紧张时清它，但**不要**在安装过程中清：
-
-**npm's cache quietly eats gigabytes.** Clear it when space is tight — but **never mid-install**:
 
 ```sh
 npm cache clean --force          # 仅在安装全部完成后
@@ -1180,8 +1215,6 @@ du -sh ~/.npm
 > 注意：该仓库**未声明开源许可证**（GitHub 显示 no license）。无许可证默认保留全部权利，严格来说只便于自用，二次分发前请先联系作者。
 >
 > Note: this repository **declares no license** (GitHub shows none). No license means all rights reserved by default — fine for personal use, but contact the author before redistributing anything.
-
-**What**: a Magisk/KernelSU module that unpacks and boots a full Ubuntu chroot on ARM64 Android. This device uses [`FLYCOM-E/Ubuntu-For-Android`](https://github.com/FLYCOM-E/Ubuntu-For-Android) (module id `auto_ubuntu`, ships an Ubuntu 26.04 ARM64 rootfs).
 
 **安装**：
 
@@ -1205,8 +1238,6 @@ cat /proc/mounts | grep -E "(dev|proc|sys).*(Ubuntu|chroot)"
 
 看到 `/dev`、`/proc`、`/sys` 被 bind 进 chroot 目录，就算起来了。没看到就是没起。
 
-**Verify**: `mount` output should show `/dev`, `/proc` and `/sys` bind-mounted into the chroot directory. If they are missing, it did not start.
-
 **这一步最容易踩的坑 / The trap on this step**
 
 该模块的启动脚本会把 rootfs 路径**写死在脚本内部**（`/data/Ubuntu`），模块目录里的 `PATH` 文件只是安装时用的。也就是说：
@@ -1220,8 +1251,6 @@ grep -rn "/data/Ubuntu" /data/adb/modules/*/system/bin/ /data/adb/service.d/ 2>/
 ```
 
 **先跑起来，再谈迁移。** 第一次部署不要同时改路径——「跑不起来」和「路径改了」两个变量同时存在，排查会疯。
-
-**Get it running before you relocate it.** Never change the path during the first deployment — having "won't start" and "path changed" as simultaneous variables makes debugging miserable.
 
 ---
 
@@ -1273,8 +1302,6 @@ dsh --profile web --port 3080 --no-open
 
 **先手动跑，不要急着做自启。** 手动跑能看到所有输出，出问题一眼就知道在哪一步。等第 6 步再交给服务托管。
 
-**Run it by hand first.** Manual runs print everything; you see exactly which step fails. Hand it to a service only at step 6.
-
 **验证**（另开一个 chroot 终端）：
 
 ```sh
@@ -1289,8 +1316,6 @@ curl -sI http://127.0.0.1:3080 | head -1
 ```
 
 **默认只监听 `127.0.0.1`，这是对的，保持这样。** 不要为了「手机外面也能访问」去改 `--host 0.0.0.0`——那等于把整台设备的 AI 控制权放到局域网里，任何同网段设备都能驱动你的 agent。
-
-**Leave it on `127.0.0.1`.** Do not add `--host 0.0.0.0` to "reach it from elsewhere" — that puts control of your device's agent on the LAN, where any host on the subnet can drive it.
 
 ---
 
@@ -1308,8 +1333,6 @@ dsh plugin add github:zhj9709/dsh-local-no-auth
 
 **它有且只有一个安全前提：只在回环地址上监听时使用。** 一旦哪天改成公网或局域网监听，第一个动作就是把它卸掉——否则任何人访问 3080 都不需要凭据。
 
-**Its one and only precondition: loopback only.** The day you bind anything other than `127.0.0.1`, remove it first — otherwise 3080 needs no credentials from anyone.
-
 **② 记忆托管 / memory**
 
 ```sh
@@ -1319,8 +1342,6 @@ dsh plugin add dsh-mnemon
 作用：三层记忆——每轮注入的运行时层（约 10 KB 上限）、按需检索的文档层、语义召回的长期层。
 
 **装完重启 DSH**，两层插件都要重新加载才生效。
-
-**Restart DSH after installing** — both need a fresh load.
 
 **验证两件事**：
 
@@ -1332,15 +1353,11 @@ dsh plugin list | grep -E "no-auth|mnemon"
 
 **为什么第二个比第一个重要得多。** 免鉴权只省你十秒；记忆层决定的是「这个 agent 有没有连续性」。没有记忆的 agent 每次都从零开始，永远是个更聪明的聊天框。这也是为什么它排在「选什么模型」之前。
 
-**The second matters far more than the first.** No-auth saves ten seconds; memory decides whether the agent has continuity at all. Without it you get a smarter chat box that starts from zero every time. That is why it comes before "which model".
-
 ---
 
 ### 第 5 步 · AI Mobile Use 模块 / Step 5 · the AI Mobile Use module
 
 **用什么**：`agent_mobile_use_0.8.6_fluidcloud`（包名 `com.agent.mobileuse`）。上游是 [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android)。
-
-**What**: module `agent_mobile_use_0.8.6_fluidcloud` (package `com.agent.mobileuse`), upstream [`guzhou079-arch/deepseek-harness-android`](https://github.com/guzhou079-arch/deepseek-harness-android).
 
 它做三件事，缺一件形态就不完整：
 
@@ -1363,8 +1380,6 @@ su -c 'am start-service com.agent.mobileuse/.GlowService' 2>&1 | head -3
 
 **这里的坑：装完直接重启，模块首次初始化可能还没完成。** 顺序是「装 → 手动起一次 → 验证 → 再重启」，不是「装 → 重启 → 祈祷」。
 
-**The trap: rebooting immediately after install can hit an unfinished first-run init.** Order is install → start once by hand → verify → then reboot.
-
 **验证**：
 
 ```sh
@@ -1380,8 +1395,6 @@ dumpsys activity services com.agent.mobileuse | grep -c "ServiceRecord"
 到这里三块都能手动跑起来了，但**重启一次全没了**。这一步把它们串起来。
 
 **写在宿主侧，不要写在 chroot 里。** 原因：chroot 里的守护进程会随 mount namespace 一起死，还会把 `/dev` 带走（详见 §5）。
-
-**It goes on the host side, never inside the chroot.** A daemon inside the chroot dies with the mount namespace and takes `/dev` with it (see §5).
 
 ```sh
 # /data/adb/service.d/start-ai-host.sh
@@ -1433,8 +1446,6 @@ cat /data/local/tmp/ai-host.log
 
 **关键细节：`service.d` 只执行顶层的 `*.sh`，子目录里的脚本永远不会运行。** 放在 `service.d/.gw99/watchdog.sh` 这种子目录里，看起来整齐，实际上一次都没跑过——本机踩过这个坑。
 
-**Critical: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run.** A tidy subdirectory is a tidy way to never start.
-
 ---
 
 ### 第 7–8 步 / Steps 7–8
@@ -1482,10 +1493,6 @@ echo "=== 自启脚本 ==="       ; ls -l /data/adb/service.d/*.sh 2>/dev/null
 
 **本文记录的这台**：一加 Ace 6T，先当备用机做搭建与调优，完成后按日用机标准使用。
 
-**The device documented here**: a OnePlus Ace 6T, used as the spare during build and tuning, then used as a daily phone afterwards.
-
-**Build on a spare phone.** The OnePlus Ace 6T here was the test unit during build. The daily driver was never touched — during the build.
-
 具体来说 / Concretely:
 
 - 备用机从刷机、进 fastboot、救砖这一整套链路必须自己走过一次——砖了能自己救回来，才叫备用机
@@ -1525,8 +1532,6 @@ echo "=== 自启脚本 ==="       ; ls -l /data/adb/service.d/*.sh 2>/dev/null
 
 **别为了「和本文一样」去折腾。** 磁贴能进控制台、浏览器能开 3080、关掉再开记得住上一次的决策——这三件成立，形态就成立了。胶囊是不是流体云、apk 叫什么名字，都不影响主体。
 
-**Do not contort the device to match this document.** Tile opens the console, browser reaches 3080, a new session remembers last week's decisions — those three working is the form factor. Whether the capsule is called Fluid Cloud, and what the APK is named, does not affect the core.
-
 ### 1. 宿主侧两个模块 / Two host-side modules
 
 这一层要两个组件，职责不重叠：
@@ -1545,8 +1550,6 @@ echo "=== 自启脚本 ==="       ; ls -l /data/adb/service.d/*.sh 2>/dev/null
 - **虚拟屏 / Virtual display** — AI 在隔离副屏上操作目标 App，主屏不被占用 / the agent drives target apps on an isolated secondary display; your main screen stays yours
 
 **两者必须一起装、一起开机自启。** chroot 管用户态，安卓壳管入口与拉起时序，谁缺了另一边都是残的。
-
-**They ship together.** chroot owns the userspace; the shell owns entry points and launch ordering. Either one alone is broken.
 
 本机对上游做过改动，`com.agent.mobileuse` 在这里承担的是**交互基础设施**：看门狗、su 桥、Web 窗口、胶囊、虚拟盘归它管，所以「它偶尔抢屏」是设计行为，不是 bug。但反过来说，**不能让 agent 用 adb 或无障碍去抢主屏**——这是两回事。前者是宿主组件自己的动作，后者是 agent 越界。
 
@@ -1574,8 +1577,6 @@ dsh --profile web --port 3080 --no-open
 
 **dsh-local-no-auth 只在监听 `127.0.0.1` 时有意义。** 哪天开了公网监听，第一件事就是把它关掉——否则同网段任何人都能直接调用你的 agent。
 
-**dsh-local-no-auth only makes sense while bound to `127.0.0.1`.** The day you enable public binding, disable it first — otherwise anyone on the subnet can drive your agent.
-
 第二个比选哪个模型重要得多。它决定的是「今天开的会话，还记不记得上周做过的决定」。这是整套形态里最容易被忽略、也最影响实际体验的一层。
 
 装完重启 `dsh --profile web`。判活方法：新会话的系统提示里应当出现运行时记忆快照段。没有就是掉线了。
@@ -1600,8 +1601,6 @@ dsh --profile web --port 3080 --no-open
 
 **理由**：模块目录属于「代码」，`rootfs` 属于「数据」。两者放一起，升级即丢数据，备份必须整包拷贝，多实例更不可能。把它拆开是可维护性的基本要求。
 
-**The reason**: the module directory is code; `rootfs` is data. Bundling them means upgrades destroy data, backups require whole-module copies, and multiple instances become impossible. Separating them is baseline maintainability.
-
 ```sh
 # 1) 停服务（先停 chroot，再停守护，避免守护把 chroot 拉回来）
 #    stop chroot first, then the watchdog, or it will restart the chroot
@@ -1622,21 +1621,13 @@ mount | grep /data/ws/rootfs
 
 **最容易漏的是第 3 步。** 路径不只在模块自己的 `chroot.sh` 里，看门狗、自启脚本、备份脚本可能各自硬编码了一份。改之前先 `grep -rn` 全量扫一遍，一处不改就是「服务起得来但一半功能是死的」。
 
-**Step 3 is the one people skip.** The path is not only in the module's own `chroot.sh` — watchdogs, autostart scripts and backup scripts each hardcode their own copy. `grep -rn` the whole thing before moving. Miss one and the service comes up with half its features dead.
-
 **顺带的结果**：迁移之后，运行时数据不再位于「所有人都会装在那里」的默认位置。这不是额外手段，是路径解耦的自然产物——你本来就要挪，副作用是顺带的。
 
-**A side effect, not a technique**: after the move, runtime data no longer sits at the one location everyone installs to. You were moving it anyway for maintainability; the baseline mismatch simply stops happening as a consequence.
-
 **回滚**：`mv` 回去，改回路径，重启。整个过程无状态，随时可逆。
-
-**Rollback**: `mv` it back, restore the paths, restart. Stateless, reversible at any point.
 
 #### 4.2 授权面收敛 / Narrow the authorization surface
 
 **理由**：宿主层放一个通用 `su` 二进制，等于给全机任意进程开了一个无审计的 root 入口——任何拿到该二进制的 App 都能提权，你事后也查不到是谁提的。换成专用桥接组件后，授权面收敛到单一通道，每次提权可落日志、可限调用方、可随时关闭。这是最小权限原则的标准做法。
-
-**The reason**: a generic `su` binary on the host is an unaudited root entry point for every process on the device — any app that finds it can elevate, and you cannot reconstruct who did. Replace it with a dedicated bridge and the authorization surface collapses to one channel: loggable, attributable, and switchable. This is ordinary least-privilege.
 
 设计要点 / Design points:
 
@@ -1652,13 +1643,9 @@ mount | grep /data/ws/rootfs
 
 **注意**：桥接服务的白名单是安全边界，不是便利设置。别为了方便把「任何调用方都放行」打开——那等于把刚收窄的授权面又还回去了。
 
-**Note**: the bridge's allowlist is a security boundary, not a convenience setting. Opening it to "any caller" hands back the entire surface you just narrowed.
-
 #### 4.3 服务化自启 / Service-mode autostart
 
 **理由**：靠用户手动点、靠 App 前台保活、靠「定时重启」都不算自启——重启一次就全没了。内核的 service 目录是最早执行且不依赖任何 App 的机制。
-
-**The reason**: manual taps, foreground keep-alive and "restart every N minutes" are not autostart — one reboot clears all of it. The kernel's service directory runs earliest and depends on no app.
 
 ```sh
 # 脚本放这里，开机由 init 直接执行，不需要任何 App 参与
@@ -1674,15 +1661,9 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 **服务目录的坑**：`service.d` 只执行**顶层**的 `*.sh`，子目录里的脚本不会被执行。把脚本放在子目录里，看起来整整齐齐，实际一次都没跑过。要么放顶层，要么在顶层留一个转发脚本。
 
-**Directory gotcha**: `service.d` executes top-level `*.sh` only; scripts in subdirectories never run. A tidy subdirectory layout is a tidy way to never start. Put it at the top level, or leave a forwarder there.
-
 **三项的先后顺序**：先做 4.1（路径），再做 4.3（自启），最后做 4.2（授权）。顺序反了会很痛苦——授权面收窄之后，你会发现自己没有一条可用通道去改前两项。
 
-**Order matters**: 4.1 (path), then 4.3 (autostart), finally 4.2 (authorization). Reverse it and you will find yourself with no usable channel to edit the first two.
-
 **后果自负。** 这三项改的是系统启动链路和授权链路，出错的表现是「开不了机」或「什么都起不来」。改之前备份、改之后逐项验证，别三项一起上。
-
-**You own the consequences.** These three touch the boot chain and the authorization chain; the failure mode is "does not boot" or "nothing starts". Back up first, verify each step, and do not change all three at once.
 
 ### 5. 守护进程的真实写法 / Writing the watchdog
 
@@ -1690,23 +1671,13 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 **架构铁律：chroot 内零守护。** 所有自启、保活、判活、挂载修复都只在 Android 侧执行，用 `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s` 进去跑。在 chroot 里挂守护进程，一旦 mount namespace 被卸载，守护跟着一起死，还会把 `/dev` 弄没。
 
-**Architectural rule: zero daemons inside the chroot.** All autostart, keep-alive, liveness checks and mount repairs run on the Android side, entering via `nsenter -t <pid> -m -- chroot <rootfs> /bin/sh -s`. A daemon living inside the chroot dies with the mount namespace — and takes `/dev` with it.
-
 **单实例锁用 `mkdir`，不用 pidfile。** pidfile 跨重启残留、pid 被系统复用后 `kill -0` 成功，于是新实例误判「已在运行」直接退出——全环境无人守护。`mkdir` 的原子性保证同一时刻只有一个进程能建成功。抢占过期的锁时，退出要 `trap` 只删自己的锁，否则旧实例会把新实例的锁删掉，第三个实例又能进来，实测出过三份同时巡检、各拉一份服务。
-
-**Single-instance lock via `mkdir`, never a pidfile.** A stale pidfile survives reboot; the PID gets reused; `kill -0` succeeds; the next instance concludes "already running" and exits — leaving nothing watching anything. `mkdir` is atomic: exactly one process can create it. When seizing an expired lock, the `trap` must remove only your own lock, or the old instance deletes the new instance's lock and a third one walks in. Three concurrent watchdogs have actually happened, each spawning its own services.
 
 **判活不要裸跑 `pgrep -f`。** 命令行会匹配到自己的 `pgrep` 进程。读 `/proc/$pid/cmdline` 判断，或用 `[b]in/watchdog.sh` 这种方括号写法避免自匹配。
 
-**Never run bare `pgrep -f` for liveness.** The pattern matches its own process. Read `/proc/$pid/cmdline`, or use the `[b]in/watchdog.sh` bracket trick to dodge self-matching.
-
 **挂载修复要遍历多个 namespace。** 用户从终端手动起的 DSH 不在 holder 的 namespace 里，只修 holder 等于没修。对 holder、监听 3080 的 node、所有 `dsh --profile` 进程逐个检查，谁不健康修谁。每条 `mount` 加 `timeout 5`，否则某个 namespace 挂起会把整轮巡检卡死。
 
-**Mount repair must walk every namespace.** A DSH started manually from a terminal lives outside the holder's namespace; repairing only the holder repairs nothing. Check the holder, the node listening on 3080, and every `dsh --profile` process — fix whichever is unhealthy. Wrap each `mount` in `timeout 5`, or one hung namespace freezes the whole sweep.
-
 **日志自己轮转。** 超过 512 KB 留尾部 500 行。无人值守跑一个月，日志能把分区写满。
-
-**Rotate your own logs.** Above 512 KB keep the last 500 lines. A month of unattended running will fill the partition otherwise.
 
 ### 6. 验收清单 / Acceptance checklist
 
@@ -1772,21 +1743,63 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 ---
 
+### 一段实测视频 / A recorded run
+
+文字之外，有一段约 **2 分钟**的录屏，内容两件事：
+
+1. **检测工具下的环境表现** —— 用常见的环境检测工具（含 Momo 一类）跑一遍，看这台设备在它们眼里是什么状态。
+2. **agent 在虚拟屏打开一个阅读类 App** —— 全程主屏未被占用，操作发生在副屏。
+
+**它证明了什么 / What it shows**
+
+| 证明了 / Proves | 没证明 / Does not prove |
+|---|---|
+| 检测工具能跑起来，且设备处于可用状态 | 所有检测项都通过（不同工具、不同版本结论不同） |
+| agent 确实能在虚拟屏驱动一个真实 App | 所有 App 都能这样跑（部分应用拒绝在副屏运行） |
+| 主屏在整个过程中没有被占用 | 操作快（见下） |
+
+| The checker runs and the device is usable | that every check passes (results vary by tool and version) |
+| The agent really drives a real app on the virtual display | that every app behaves this way (some refuse secondary displays) |
+| The main screen stays untouched throughout | that it is fast (see below) |
+
+**关于速度，坦诚说 / On speed, honestly**
+
+**打开那个阅读 App 很慢。** 原因不在「AI 想不出来」，而在每一层都要付代价：
+
+| 环节 / Stage | 代价 / Cost |
+|---|---|
+| 冷启动目标 App | 首次加载要几秒到十几秒，视应用体积而定 |
+| 每步截图 | 一块虚拟屏的合成 + 编码传输 |
+| 感知 | 控件树 dump 或 OCR，单次几百毫秒 |
+| 注入 | 触摸事件 + 等待 UI 稳定 |
+| **串起来** | 一次「打开 → 找到入口 → 点进去」可能是十几个来回 |
+
+| Cold-starting the target app | seconds to tens of seconds depending on app size |
+| Screenshot per step | composing and encoding one virtual display |
+| Perception | UI-tree dump or OCR, a few hundred ms each |
+| Injection | the tap plus waiting for the UI to settle |
+| **Chained** | "launch → find entry → tap in" can be a dozen round trips |
+
+**所以它适合「我现在不想自己动手」，不适合「三秒内完成」。** 一个熟练的人手动点进去是五秒；agent 要几十秒。省下的不是时间，是你的注意力。
+
+**为什么只有这一段 / Why only one clip**
+
+录一段能证明「链路是通的」的视频，两分钟够；要证明「全链路都稳定」，两分钟远远不够——那需要在几十种 App、几百次操作里都不出问题。**这段视频的定位是「不是纸上谈兵」，不是「请照此验收」。**
+
+**为什么视频不在仓库里 / Why the clip is not in the repo**
+
+文件约 77 MB。放在 git 里会让每次 clone 都背上它，而它只对第一次看的人有价值。需要看的话，仓库的交流渠道里有。
+
+---
 ## 关于链接与分享 / On links and sharing
 
 这一节回答「为什么链接给得这么克制」。
 
 **给的是仓库主页，不是安装包直链。** 每个模块都指向 GitHub 仓库，读者自己从 Releases 下载。原因有两个：一是直链会随版本失效，二是让人自己走一遍 Releases 页，能顺便看到版本号和更新记录——装模块前看一眼发布日期，比装完再排错划算。
 
-**Repository home pages, not direct package links.** Every module points at its GitHub repo and the reader downloads from Releases themselves. Two reasons: direct links rot with every version, and walking through the Releases page shows the version and update history — checking the publish date before installing beats debugging after.
-
 **只链作者本人的仓库。** 所有链接都指向原作者或上游项目的主页，不转存、不镜像、不做「整合包」，也不提供任何形式的再分发。
 
-**Only the author's own repositories.** Every link points at the original author's or upstream project's home page. No re-hosting, no mirrors, no "all-in-one packs", no redistribution in any form.
-
 **本文不含可执行工具。** 仓库里只有文档和截图——命令都在正文里，读者复制到自己的机器上执行。这样每个读者拿到的都是上游作者发布的最新版本，而不是我某天打包的一份快照。
-
-**This repository ships no executable tools.** Only documentation and screenshots — the commands are in the prose, and readers run them on their own devices. Every reader therefore gets the author's current release rather than a snapshot I happened to pack on some day.
 
 **安装前请自行确认：**
 
@@ -1794,22 +1807,16 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 - 最近一次提交的时间（超过一年没动的项目，先在备用机上验证）
 - 模块的安装脚本做了什么（`cat` 一遍 `customize.sh` / `service.sh`，两分钟的事）
 
-**Before installing, check for yourself:**
-
 - whether the repository's license permits the use you have in mind
 - the date of the last commit (untouched for a year? verify on the spare first)
 - what the install script actually does (`cat customize.sh` / `service.sh` — takes two minutes)
 
 **最后一句：这套流程里没有一步是必须照抄的。** 模块可以换、端口可以换、自启方式可以换。真正需要保住的只有三件事：chroot 跑得动、3080 在回环上监听、关掉再开还认得你今天做过什么。其余的细节，换成更适合你设备的做法，反而更稳。
 
-**Last thing: none of this is mandatory to copy.** Swap the module, swap the port, swap the autostart mechanism. Only three things must survive: the chroot runs, 3080 listens on loopback, and reopening a session still remembers what you did today. Everything else is better adapted to your own device than copied verbatim.
-
 ---
 ## 交流 / Contact
 
 **优先用 Issues。** 提问、报错、改进建议都提到 [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues)——公开可检索，别人遇到同样问题时能搜到答案，你也不用重复回答。
-
-**Use Issues first.** Questions, errors and suggestions belong in [Issues](https://github.com/ZengXingCun/mobile-ai-host/issues) — publicly searchable, so the next person with the same problem finds the answer and nobody answers twice.
 
 即时沟通 / Direct contact:
 
@@ -1824,8 +1831,6 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 **不做的事 / Not offered**：不代做、不接定制、不出售成品设备、不提供账号或订阅。要装什么、买什么、用什么账号，自己去官方渠道办。
 
 **一句忠告 / One warning**：搭建阶段别在主用机上做，做完验收再换上。这套形态的终点就是一台可日用的主力机，但**「能用」是调出来的，不是装出来的**——中间任何一步出了问题，代价都是你手上唯一那台设备里的东西。先在备用机上把验收清单走完，再谈替换。
-
-**Do not build on your daily phone — build first, verify, then switch over.** The end state is a daily-driver device, but **usability is tuned, not installed**. Any step going wrong mid-way costs whatever is on the only phone you have. Finish the checklist on the spare first, then talk about replacing.
 
 ---
 

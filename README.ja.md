@@ -375,6 +375,48 @@ $SK/scripts/runner.py watchdog --idle-timeout 30   # load 時に起動、unload 
 二つ合わせて意味するのは：**見えるのは、あなたが明示的に向けた画面とアプリだけ**。メイン画面のチャット、銀行、写真は、そもそも視野に入りません。
 
 ---
+#### 知っておくべき罠：起動が黙ってメイン画面に落ちる / The trap: a launch can silently fall back to the main screen
+
+これは本機で実際に起きた事故で、**対象アプリが本当にユーザーのスマホに表示されてしまった**ものです。独立した節にする価値があります。
+
+**症状**：`am start --display <id>` は display id が無効でもエラーを返しません。終了コードも警告もなく、**Activity をメイン画面に起動します**。裏で動いているつもりが、実際にはユーザーの目の前に出ています。
+
+**Why it is dangerous**: this command usually runs unattended. The user may be in a meeting, paying, or gaming — and the screen gets taken over by an app.
+
+**唯一確実な方法**は起動の前後で検証することです。「コマンドが返った」と「本当に対象画面にいる」を別の事実として扱います：
+
+```sh
+# ① 起動前：対象 display が存在し、0（メイン）でないことを確認
+dumpsys SurfaceFlinger --display-id | grep -E "Display [0-9]+"
+#    id は実在し、1 以上であること
+
+# ② 起動
+am start --display <id> -n <pkg>/.<Activity>
+
+# ③ 起動後：二系統で検証
+dumpsys activity activities | grep -A3 "Display #<id>"
+#    対象画面の top activity が対象パッケージであること
+dumpsys activity activities | grep -A3 "Display #0"
+#    メイン画面の top が対象パッケージでは**ない**こと
+
+# ④ パッケージが display 0 にいたら：
+am force-stop <pkg>        # 直ちに取り戻す
+```
+
+**四つの判定、一つでも欠ければ成功ではありません：**
+
+| # | チェック / Check | 失敗の意味 / What failure means |
+|---|---|---|
+| 1 | display id が実在し 1 以上 | id 無効、`am start` がメインに落ちる |
+| 2 | 対象画面の top == 対象パッケージ | 起動していない、または別の場所 |
+| 3 | メイン画面の top ≠ 対象パッケージ | **ユーザーの前に漏れた**、即 force-stop |
+| 4 | 対象プロセスが生存 | 起動直後にクラッシュ |
+
+**ですから `am start --display` をそのままスクリプトに書かないでください。** 本機では起動ラッパーで包み、上の四つを同じ関数内で回して、どれか通らなければロールバックしてエラーにします。手で打つときは人間が気づきますが、スクリプトに入れた瞬間、誰も出力を読みません。
+
+**So do not put `am start --display` straight into a script.**
+
+
 ## 仮想画面をデバッグ用サンドボックスにする / The virtual display as a debug sandbox
 
 出前は入門編です。この構成の本当の価値はここにあります：**「アプリをデバッグすること」と「スマホを使うこと」を完全に分離できる**。
@@ -615,6 +657,74 @@ Host <server-alias>
 **This one is not tested here.**
 
 上の方法で推せば、経路はこうなるはずです：NAS に EasyTier クライアントを入れ → 同じ網に参加 → 固定の仮想アドレスを得る → `ssh` か Web パネルで到達。難しいのは網ではなく **NAS の権限モデル**です。家庭用 NAS の SSH は既定で無効なことが多く、有効にしても管理アカウントに限られるのが普通で、その管理アカウントは自動化に渡すのに向いていません。
+
+### EasyTier の自動起動：実際に何が必要か / EasyTier on boot
+
+一番困るのは「繋がらない」ではなく「再起動後に上がっておらず、三日後に気づく」です。ここは本機の実際の設定です。
+
+#### 誰が起動するか / Who starts it
+
+**chroot 内のサービス一覧です。systemd でもスマホ側の watchdog でもありません。** chroot 内の全サービス（EasyTier、DSH、ゲートウェイ…）を一つの一覧が担当します。
+
+```sh
+# /root/chroot-startup.sh の該当項目（構造のみ）
+pidof easytier-core >/dev/null 2>&1 \
+  || ip -4 addr show tun0 2>/dev/null | grep -q "<virtual-ip>"
+```
+
+生存判定は**二系統**：プロセスがいる、または TUN インタフェースが期待のアドレスを持つ。プロセスだけ見ると「プロセスは生きているがトンネルは死んでいる」に騙されます。
+
+#### 起動前に必ず二つ / Two things before starting
+
+```sh
+# ① TUN デバイスの権限——ないと easytier は曖昧なエラーで落ちる
+chmod 666 /dev/tun /dev/net/tun 2>/dev/null
+
+# ② ポリシールートを追加（重要、下記）
+ip rule add to <virtual-subnet> lookup main pref 1000 2>/dev/null
+```
+
+**二つ目が最も見落とされます。** Android のネットワーク管理（netd）が仮想セグメントに既定ルートを当てるため、「仮想アドレス宛のパケットが Wi-Fi の既定ゲートウェイから出る」——症状は**トンネルは上がっているのに、どのノードにも届かない**。
+
+このルールは再起動で消えるので、起動のたびに入れ直します。重複判定で冪等にします：
+
+```sh
+ip rule show | grep -q "to <virtual-subnet> lookup main" || ip rule add ...
+```
+
+#### ログ上限 / Log cap
+
+既定ではログを書き続け、無人で数か月動かすとパーティションを埋めます：
+
+```sh
+easytier-core -c <config> \
+  --console-log-level off \
+  --file-log-level info \
+  --file-log-dir <logdir> \
+  --file-log-size 5 \
+  --file-log-count 1
+```
+
+結果：稼働ログ（≤5 MB）＋ローテート 1 本（≤5 MB）で、上限 10 MB 固定。
+
+**実測で踏んだ三つの罠 / Three measured traps**
+
+| 罠 / Trap | 症状 / Symptom | 正解 / Fix |
+|---|---|---|
+| 同名の TOML フィールドを設定ファイルに書く | 黙って無視される | **CLI 引数のみ**が効く |
+| `file-log-count = 0` | 「保持しない」の意味だと思い込む。実際は「ローテートしない」 | `1` を使う |
+| `( nohup ... & )` で stdin をリダイレクトしない | 一覧が固まる／タイムアウトする | `< /dev/null` が必須 |
+
+三つ目が最も厄介です。一覧を `sh -s` に流し込む方式だと、背後に回った子がパイプの読み口を相続し、外側が EOF を得られません。症状は「自動起動が動いていない」に見えますが、実際は途中で固まっています。
+
+#### スイッチ一つ、アンインストール不要 / A single switch
+
+```sh
+touch ~/.easytier_autostart.off    # 自動起動を止める
+rm ~/.easytier_autostart.off       # 元に戻す
+```
+
+設定ファイルの一行をコメントアウトするより確実です——調査中に戻し忘れる心配がありません。
 
 ### 境界 / Boundaries
 
@@ -1666,6 +1776,43 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 **「これは本当か」について / On whether this is real.** スクリーンショットで何かを証明するつもりはありません。画像は加工でき、文章は作れます。検証方法はただ一つ、**自分の端末で動かすこと**です。上の表の役割は照合用のベースラインを与えることだけ — もし OnePlus Ace 6T で本当にこの構成が動いているなら、その値はこうなる、という基準です。
 
 ---
+
+### 実測動画 / A recorded run
+
+文章の外に、約 **2 分**の画面録画があります。二つのことを扱っています。
+
+1. **検出ツールから見た環境の状態** —— 一般的な環境チェッカー（Momo など）を走らせて、この端末がどう見えるか。
+2. **agent が仮想ディスプレイで読書アプリを開く** —— 全工程でメイン画面は占有されず、操作は副画面で起きます。
+
+**この映像が示すもの / What it shows**
+
+| 示す / Proves | 示さない / Does not prove |
+|---|---|
+| チェッカーが動き、端末が実用状態にある | すべての検査項目を通る（ツールと版で結論が変わる） |
+| agent が実在のアプリを仮想画面で動かせる | すべてのアプリが同じように動く（一部は副画面を拒否） |
+| その間、メイン画面は一度も占有されない | 速いこと（下記） |
+
+**速度について、正直に / On speed, honestly**
+
+**あの読書アプリを開くのは遅い。** 理由は「AI が考え込んでいる」ではなく、各層にコストがあるからです：
+
+| 段階 / Stage | コスト / Cost |
+|---|---|
+| 対象アプリのコールドスタート | 初回は数秒〜十数秒、アプリの大きさ次第 |
+| 毎ステップのスクリーンショット | 仮想画面の合成とエンコード |
+| 知覚 | ツリーダンプまたは OCR で一回数百ミリ秒 |
+| 注入 | タップ＋UI が落ち着くのを待つ |
+| **直列に繋ぐと** | 「起動→入口を探す→入る」で十数往復になりうる |
+
+**だから向くのは「今は自分でやりたくない」であって、「3 秒で終わらせて」ではありません。** 慣れた人が手で入れば 5 秒、agent は数十秒。節約しているのは時間ではなく注意力です。
+
+**だから一本だけ / Why only one clip**
+
+繋がっていることを示すのに 2 分で足りますが、全経路が安定していることを示すには全く足りません——数十のアプリ、数百回の操作で崩れない必要があります。**この映像の位置づけは「机上の空論ではない」であって、「これで検収してください」ではありません。**
+
+**リポジトリに置かない理由 / Why the clip is not in the repo**
+
+約 77 MB あります。git に入れると clone のたびに背負うことになり、しかも初見の人にしか価値がありません。見たい場合は連絡窓口で。
 
 ## リンクと共有について / On links and sharing
 

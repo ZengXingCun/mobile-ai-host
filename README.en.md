@@ -1578,6 +1578,65 @@ Keep-alive cannot be "restart it every N minutes". The watchdog in this setup (`
 
 **Rotate your own logs.** Above 512 KB keep the last 500 lines. A month of unattended running will fill the partition otherwise.
 
+#### The holder: an unbound mount-namespace keeper
+
+"The system killed my chroot" is not mysticism; it is one Linux rule: **a mount namespace is held by processes, and when the last reference goes, the kernel unmounts it.** So whichever terminal launched the chroot holds its mounts hostage — close that terminal (exit adb, the terminal app gets reclaimed, SSH drops), the terminal's process group dies with its children, and the bind-mounted `/proc` `/dev` `/sys` vanish on the spot. The environment is not dead — it is crippled: processes still run, `/dev/null` is gone, nothing can be written.
+
+**The fix: give the mount namespace a dedicated keeper that no terminal owns:**
+
+```sh
+# after the chroot is up, park a forever-pending, session-detached process inside its mount ns
+setsid /data/adb/ubuntu-chroot/bin/busybox sleep infinity &
+echo $! > /data/adb/ubuntu-chroot/holder.pid
+```
+
+This one line does three things:
+
+1. **`sleep infinity` never returns** — the process parks forever, giving the namespace a reference that never exits on its own.
+2. **`setsid` detaches it from any controlling terminal** — it belongs to no terminal's process group. Terminals close; it does not care.
+3. **Its parent is init (ppid=1)** — it sits outside Android's app-process management. The system reclaims apps by process group; a root busybox adopted by init is not on that path.
+
+**Measured, live, on this device:**
+
+```sh
+$ ps -A | grep busybox
+ 1971 ?    00:00:00 busybox          # ← holder: cmdline = "busybox sleep infinity", ppid=1
+
+$ awk '{print "ppid:",$4}' /proc/1971/stat
+ppid: 1
+
+# who holds the chroot's mounts? only it:
+$ grep -l "ubuntu-chroot/rootfs" /proc/*/mounts
+/proc/1971/mounts
+```
+
+**Liveness must survive pid reuse.** If the holder dies and the pid gets recycled, checking only the number in `holder.pid` still passes `kill -0` — you believe the holder lives while the pid now belongs to an unrelated process. Four checks, all required:
+
+| # | Check | What it prevents |
+|---|---|---|
+| 1 | `/proc/$pid` exists | process gone |
+| 2 | `comm` = `busybox` | pid reused by another program |
+| 3 | `cmdline` contains `sleep infinity` | busybox, but not the holder |
+| 4 | `readlink /proc/$pid/root` = `/` | in the Android root, not inside the chroot |
+
+The fourth is the most overlooked: the holder must stand in the **Android global mount namespace** while holding the chroot's mounts — if the candidate pid is actually a process inside the chroot, `nsenter` enters the wrong namespace and every subsequent "repair" lands on the wrong environment.
+
+**Two disciplines that came with this, both from real incidents:**
+
+1. **The watchdog itself starts from the Android global ns**, via `nsenter -t 1 -m -- setsid sh bin/watchdog.sh` — a daemon living inside the chroot dies with the chroot's mounts, and then nothing restarts the chroot.
+2. **Mount repair never unmounts.** One `umount -l /dev` in the wrong namespace swaps the mounts of a healthy environment (or the Android global one), and running java/node instantly lose `/dev/null`. This device once showed "either the gateway or DSH refuses to autostart" for exactly this reason — the repair had landed on a stale namespace.
+
+**One test suffices: close every terminal, and the chroot survives.**
+
+```sh
+# once up, exit/kill every adb shell and terminal app, then:
+$ ps -A | grep "sleep infinity"     # holder still there
+$ ss -ltnp | grep 3080              # DSH still listening
+```
+
+If the holder is gone while 3080 still listens, your chroot is still riding on some terminal's process group, and it will be crippled the moment that terminal dies.
+
+
 ### 6. Acceptance checklist
 
 - the tile opens the console in one tap; the capsule shows service state

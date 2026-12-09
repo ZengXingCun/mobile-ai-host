@@ -1722,6 +1722,65 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 **Rotate your own logs.** Above 512 KB keep the last 500 lines. A month of unattended running will fill the partition otherwise.
 
+#### 터미널에 묶이지 않는 마운트 네임스페이스 보유자 / The holder: an unbound mount-namespace keeper
+
+"시스템이 chroot를 죽였다"는 미신이 아니라 Linux의 한 규칙입니다: **마운트 네임스페이스는 프로세스가 보유하며, 마지막 참조가 사라지면 커널이 그 일체를 언마운트한다.** 따라서 chroot를 어느 터미널에서 시작했는지가 생명줄입니다 — 터미널이 닫히면(adb 종료, 터미널 앱 회수, SSH 단절) 터미널의 프로세스 그룹이 자식들과 함께 죽고, bind 되어 있던 `/proc` `/dev` `/sys`가 그 자리에서 사라집니다. 환경은 죽지 않았지만 절름발이가 된 것입니다: 프로세스는 돌아가는데 `/dev/null`이 없어 아무것도 쓸 수 없습니다.
+
+**해법은, 어떤 터미널에게도 소유되지 않는 전용 보유자를 마운트 ns에 주는 것입니다:**
+
+```sh
+# chroot 기동 후, 그 mount ns 안에 영구 대기·세션 비의존 프로세스를 둔다
+setsid /data/adb/ubuntu-chroot/bin/busybox sleep infinity &
+echo $! > /data/adb/ubuntu-chroot/holder.pid
+```
+
+이 한 줄이 세 가지를 해냅니다:
+
+1. **`sleep infinity`는 절대 반환되지 않습니다** — 프로세스가 무기한 대기하며, 네임스페이스에 스스로 끝나지 않는 참조가 생깁니다.
+2. **`setsid`가 제어 터미널에서 분리합니다** — 어느 터미널의 프로세스 그룹에도 속하지 않습니다. 터미널이 닫혀도 상관없습니다.
+3. **부모가 init(ppid=1)** — Android의 앱 프로세스 관리 밖에 있습니다. 시스템은 프로세스 그룹 단위로 앱을 회수하지만, init에게 입양된 root의 busybox는 그 경로에 없습니다.
+
+**이 기기 실측(살아 있는 holder):**
+
+```sh
+$ ps -A | grep busybox
+ 1971 ?    00:00:00 busybox          # ← holder：cmdline = "busybox sleep infinity", ppid=1
+
+$ awk '{print "ppid:",$4}' /proc/1971/stat
+ppid: 1
+
+# chroot의 마운트를 누가 보유하는가? 이것뿐입니다:
+$ grep -l "ubuntu-chroot/rootfs" /proc/*/mounts
+/proc/1971/mounts
+```
+
+**생존 판정은 pid 재사용을 견뎌야 합니다.** holder가 죽고 pid가 다른 프로세스에 재할당되면, `holder.pid`의 숫자만 보면 `kill -0`은 성공합니다 — holder가 살아 있다고 믿지만 실제로는 무관한 프로세스입니다. 네 가지 검증, 전부 필수:
+
+| # | 검증 / Check | 막는 것 / What it prevents |
+|---|---|---|
+| 1 | `/proc/$pid` 존재 | 프로세스 사망 |
+| 2 | `comm` = `busybox` | pid가 다른 프로그램으로 재사용됨 |
+| 3 | `cmdline`에 `sleep infinity` 포함 | busybox이지만 holder가 아님 |
+| 4 | `readlink /proc/$pid/root` = `/` | Android 루트에 있고 chroot 내부 프로세스가 아님 |
+
+네 번째가 가장 많이 간과됩니다: holder는 chroot의 마운트를 보유한 채 **Android 전역 mount ns**에 서 있어야 합니다 — 후보 pid가 실은 chroot 내부의 프로세스라면 `nsenter`가 잘못된 네임스페이스로 들어가고, 이후 모든 "수복"이 엉뚱한 환경에 착지합니다.
+
+**따라오는 두 가지 규율, 둘 다 실제 사고에서 왔습니다:**
+
+1. **워치독 자신도 Android 전역 ns에서 시동합니다**(`nsenter -t 1 -m -- setsid sh bin/watchdog.sh`). chroot 안에서 데몬을 돌리면, chroot 마운트가 떨어질 때 데몬도 함께 죽습니다. 그럼 누가 chroot를 재시동합니까?
+2. **마운트 수복은 절대 언마운트하지 않습니다.** 잘못된 네임스페이스에서 `umount -l /dev` 한 방이면 정상 환경(심지어 Android 전역)의 마운트가 뒤바뀌고, 돌아가던 java/node가 즉시 `/dev/null`을 잃습니다. 이 기기는 이 때문에 "게이트웨이든 DSH든 자동기동을 안 한다"는 현상이 있었습니다. 원인은 수복이 옛 chroot의 잔여 ns에 착지한 것이었습니다.
+
+**검증은 이것 하나면 충분합니다: 모든 터미널을 닫아도 chroot가 살아 있는가.**
+
+```sh
+# 기동 후, adb 셸과 터미널 앱을 전부 닫은 뒤:
+$ ps -A | grep "sleep infinity"     # holder가 남아 있다
+$ ss -ltnp | grep 3080              # DSH가 아직 대기 중이다
+```
+
+holder가 없는데 3080이 대기 중이라면, 당신의 chroot는 아직 어느 터미널의 프로세스 그룹에 올라탄 것입니다. 그 터미널이 죽는 순간 절름발이가 됩니다.
+
+
 ### 6. 수용 체크리스트 / Acceptance checklist
 
 - 타일 한 번으로 콘솔이 열리고, 캡슐이 서비스 상태를 표시한다 / the tile opens the console in one tap; the capsule shows service state

@@ -1680,6 +1680,68 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 **日志自己轮转。** 超过 512 KB 留尾部 500 行。无人值守跑一个月，日志能把分区写满。
 
+#### 免绑定终端：mount namespace 的专职持有者 / The holder: an unbound mount-namespace keeper
+
+「系统杀 chroot」不是玄学，是一条 Linux 规则：**挂载命名空间由进程持有，最后一个引用消失，内核就卸载这套挂载。** 所以 chroot 是从哪个终端启动的、那个终端就是这套挂载的命脉——终端一关（用户退出 adb、终端模拟器被系统回收、SSH 断开），终端进程组连同子进程一起被杀，bind 进来的 `/proc` `/dev` `/sys` 当场全部消失。环境没死，但已经残了：进程还在跑，`/dev/null` 没了，什么都写不进去。
+
+**解法是给挂载 ns 一个不依赖任何终端的专职持有者：**
+
+```sh
+# chroot 启动后，在其 mount ns 里放一个永久挂起、脱离会话的进程
+setsid /data/adb/ubuntu-chroot/bin/busybox sleep infinity &
+echo $! > /data/adb/ubuntu-chroot/holder.pid
+```
+
+这一行做到三件事：
+
+1. **`sleep infinity` 永不返回**——进程无限期挂起，挂载 ns 由此获得一个不会自然退出的引用。
+2. **`setsid` 脱离控制终端**——它不属于任何终端的进程组。终端关了、被回收了，与它无关。
+3. **父进程是 init（ppid=1）**——不在 Android 的应用进程管理范畴。系统清理后台应用时按进程组批量杀，root 的、由 init 收养的 busybox 不在清理路径上。
+
+**本机实测（运行中的 holder）：**
+
+```sh
+$ ps -A | grep busybox
+ 1971 ?    00:00:00 busybox          # ← holder：cmdline = "busybox sleep infinity"，ppid=1
+
+$ cat /proc/1971/cmdline | tr '\0' ' '
+/data/adb/ubuntu-chroot/bin/busybox sleep infinity
+
+$ awk '{print "ppid:",$4}' /proc/1971/stat
+ppid: 1
+
+# 谁持有 chroot 的挂载？只有它：
+$ grep -l "ubuntu-chroot/rootfs" /proc/*/mounts
+/proc/1971/mounts
+```
+
+**判活要防 pid 复用。** holder 死了、pid 被系统回收给别的进程，如果只看 `holder.pid` 文件里的数字，`kill -0` 照样成功——你以为 holder 活着，实际那是个毫不相干的进程。本机的四项校验，缺一不算：
+
+| # | 校验 / Check | 防什么 / What it prevents |
+|---|---|---|
+| 1 | `/proc/$pid` 存在 / exists | 进程已死 / process gone |
+| 2 | `comm` = `busybox` | pid 已被复用成别的程序 / pid reused by another program |
+| 3 | `cmdline` 含 `sleep infinity` | 是 busybox 但不是 holder / busybox, but not the holder |
+| 4 | `readlink /proc/$pid/root` = `/` | 在 Android 全局根下，不是 chroot 内的进程 / in the Android root, not inside the chroot |
+
+第四项最容易被忽略：holder 必须站在 **Android 全局 mount ns** 里持着 chroot 的挂载——如果候选 pid 其实是 chroot 内部的进程，`nsenter` 会进错 namespace，后续所有「修复」都打在错误的环境上。
+
+**配套的两条纪律，都是从真实事故里来的：**
+
+1. **守护进程自身也从 Android 全局 ns 起。** 看门狗用 `nsenter -t 1 -m -- setsid sh bin/watchdog.sh` 拉起——如果守护自己跑在 chroot 里，chroot 挂载一掉，守护跟着死，谁来拉起 chroot？
+2. **挂载修复「只补不拆」。** 修复脚本绝不 `umount`——一旦进错 namespace，一条 `umount -l /dev` 就能把正常环境（乃至 Android 全局）的挂载换掉，运行中的 java/node 立刻拿不到 `/dev/null`。本机曾因此出现「不是网关不自启就是 DSH 不自启」的怪象，根因是修复打在了旧 chroot 的残留 ns 上。
+
+**验证一条就够：关掉所有终端，chroot 还活着。**
+
+```sh
+# 起来后，退出/杀掉所有 adb shell 与终端模拟器
+# 再看：
+$ ps -A | grep "sleep infinity"     # holder 仍在
+$ ss -ltnp | grep 3080              # DSH 仍在监听
+```
+
+如果 holder 不在而 3080 还在听——那说明你的 chroot 还挂在某个终端的进程组上，终端一死它就残。
+
 ### 6. 验收清单 / Acceptance checklist
 
 - 快捷磁贴一键进控制台，胶囊显示服务状态 / the tile opens the console in one tap; the capsule shows service state
@@ -1763,7 +1825,6 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 | agent 确实能在虚拟屏驱动一个真实 App | 所有 App 都能这样跑（部分应用拒绝在副屏运行） |
 | 主屏在整个过程中没有被占用 | 操作快（见下） |
 
-
 **关于速度，坦诚说 / On speed, honestly**
 
 **打开那个阅读 App 很慢。** 原因不在「AI 想不出来」，而在每一层都要付代价：
@@ -1775,7 +1836,6 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 | 感知 | 控件树 dump 或 OCR，单次几百毫秒 |
 | 注入 | 触摸事件 + 等待 UI 稳定 |
 | **串起来** | 一次「打开 → 找到入口 → 点进去」可能是十几个来回 |
-
 
 **所以它适合「我现在不想自己动手」，不适合「三秒内完成」。** 一个熟练的人手动点进去是五秒；agent 要几十秒。省下的不是时间，是你的注意力。
 

@@ -1722,6 +1722,65 @@ chmod 755 /data/adb/service.d/<your-name>.sh
 
 **Rotate your own logs.** Above 512 KB keep the last 500 lines. A month of unattended running will fill the partition otherwise.
 
+#### 端末に縛られない mount 名前空間の保持者 / The holder: an unbound mount-namespace keeper
+
+「システムに chroot を殺された」は神秘ではなく、Linux の一つの規則です：**mount 名前空間はプロセスが保持し、最後の参照が消えるとカーネルがその一式をアンマウントする。** つまり chroot をどの端末から起動したかが命脈です——端末が閉じれば（adb を抜ける、ターミナルアプリが回収される、SSH が切れる）、端末のプロセスグループが子ともに殺され、bind されていた `/proc` `/dev` `/sys` がその場で消えます。環境は死んでいませんが、すでに片腕を失っています：プロセスは動いているのに `/dev/null` がなく、何も書き込めない。
+
+**解法は、どの端末にも所有されない専用の保持者を mount ns に与えることです：**
+
+```sh
+# chroot 起動後、その mount ns に永続待機・セッション非依存のプロセスを置く
+setsid /data/adb/ubuntu-chroot/bin/busybox sleep infinity &
+echo $! > /data/adb/ubuntu-chroot/holder.pid
+```
+
+この一行で三つのことが達成されます：
+
+1. **`sleep infinity` は決して戻らない** — プロセスは無期限に待機し、名前空間には自発的に終わらない参照が生まれます。
+2. **`setsid` が制御端末から切り離す** — どの端末のプロセスグループにも属しません。端末が閉じても関係ありません。
+3. **親は init（ppid=1）** — Android のアプリプロセス管理の外にいます。システムはプロセスグループ単位でアプリを回収しますが、init に引き取られた root の busybox はその経路にありません。
+
+**本機での実測（稼働中の holder）：**
+
+```sh
+$ ps -A | grep busybox
+ 1971 ?    00:00:00 busybox          # ← holder：cmdline = "busybox sleep infinity"、ppid=1
+
+$ awk '{print "ppid:",$4}' /proc/1971/stat
+ppid: 1
+
+# chroot のマウントを持っているのは誰か。これだけです：
+$ grep -l "ubuntu-chroot/rootfs" /proc/*/mounts
+/proc/1971/mounts
+```
+
+**生存判定は pid 再利用に耐えなければなりません。** holder が死んで pid が別のプロセスに再割り当てられた場合、`holder.pid` の数字だけ見ると `kill -0` は成功します——holder が生きていると思い込んでいて、実際には無関係なプロセスです。四つの検証、すべて必須：
+
+| # | 検証 / Check | 防ぐもの / What it prevents |
+|---|---|---|
+| 1 | `/proc/$pid` が存在 | プロセス死亡 |
+| 2 | `comm` = `busybox` | pid が別プログラムに再利用された |
+| 3 | `cmdline` に `sleep infinity` を含む | busybox だが holder ではない |
+| 4 | `readlink /proc/$pid/root` = `/` | Android のルートにいて、chroot 内のプロセスではない |
+
+四つ目が最も見落とされます：holder は chroot のマウントを保持しながら **Android のグローバル mount ns** に立たねばなりません——候補 pid が実は chroot 内部のプロセスなら、`nsenter` は誤った名前空間に入り、以後のすべての「修復」が誤った環境に着地します。
+
+**これに付随する二つの規律、いずれも実事故から来ています：**
+
+1. **watchdog 自身も Android のグローバル ns から起動します**（`nsenter -t 1 -m -- setsid sh bin/watchdog.sh`）。chroot 内で守護プロセスを動かすと、chroot のマウントが落ちたとき守護も一緒に死に、誰が chroot を再起動するのかという話になります。
+2. **マウント修復は決してアンマウントしない。** 誤った名前空間に入った状態で `umount -l /dev` の一撃で、正常な環境（果ては Android グローバル）のマウントが入れ替わり、稼働中の java/node が即座に `/dev/null` を失います。本機はこのせいで「ゲートウェイと DSH のどちらかが自動起動しない」という現象が出ました。原因は修復が古い chroot の残留 ns に着地したことです。
+
+**検証はこれ一本：全端末を閉じても chroot が生きているか。**
+
+```sh
+# 立ち上げ後、adb シェルとターミナルアプリを全部閉じてから：
+$ ps -A | grep "sleep infinity"     # holder が残っている
+$ ss -ltnp | grep 3080              # DSH がまだ待ち受けている
+```
+
+holder がいないのに 3080 が待ち受けているなら、あなたの chroot はまだどこかの端末のプロセスグループに乗っています。その端末が死んだ瞬間、片腕を失います。
+
+
 ### 6. 受け入れチェックリスト / Acceptance checklist
 
 - タイルのワンタップでコンソールが開き、カプセルがサービス状態を表示する / the tile opens the console in one tap; the capsule shows service state

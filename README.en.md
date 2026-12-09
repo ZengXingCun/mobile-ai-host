@@ -821,6 +821,53 @@ Remote control was about **you** reaching devices; this is about **agents** reac
 Set it up once and you get all three: you can log in, agents can connect, files move both ways.
 
 ---
+
+
+### The other instance of the same form factor: the desktop twin
+
+The architecture diagram has a "desktop DSH" node. This section expands it: **it is not an ordinary dev box, but a second instance of the same form factor on x86.**
+
+**Parts of this section come from records rather than live measurement** — the machine was powered off at writing time. Anything unverified is marked.
+
+| Item | Value |
+|---|---|
+| Host | Windows PC |
+| Virtualization | WSL2 (a real Linux kernel) |
+| Arch | x86_64 |
+| Distro | Ubuntu 26.04 |
+| Network | WSL mirrored mode (shares the host IP) + an EasyTier node |
+
+**Division of labour**: Ghidra and the toolchain run far faster on x86_64 than arm64 — heavy work goes here; judgment and always-with-you presence stay with the phone.
+
+- **DSH (the same harness)**: the same profile and plugin set; the memory system is the same three tiers — **each instance's memory is independent**, and important conclusions must be written back explicitly or the two diverge.
+- **An EasyTier node**: on the same overlay, fixed virtual address. The two machines SSH into each other (dedicated keys on each side); agent drives agent over the same channel.
+- **A reverse-engineering toolchain**: the x86_64 Ghidra and jadx. It runs on arm64 too, but big analysis jobs finish faster here.
+- **Full compile capability**: the phone side verifies; the desktop side produces.
+
+**Same problem, different trigger**: a WSL instance is not always on — Windows suspends the idle VM, at which point every connection drops and the node "disappears" from the overlay. On the phone the enemy is terminal closure killing the mount namespace; here it is host idle reclaiming the whole VM.
+
+Two lines of defence (both ordinary configuration):
+
+1. **Disable idle suspension in `.wslconfig`** (`vmIdleTimeout` set to never). The VM stays resident; the network stays up.
+2. **Mirrored networking** (`networkingMode=mirrored`): WSL shares the host's interfaces, so EasyTier and SSH ports surface on the host directly — no port forwarding.
+
+WSL has systemd of its own, so services autostart via ordinary units — **unlike the phone's `service.d`, no homemade daemon is needed here**, because the mount-namespace problem does not exist: WSL's filesystem is held by the hypervisor, not by any terminal.
+
+**The keep-alive contrast**: the phone needs a `setsid + sleep infinity` holder; the desktop needs no equivalent — but **both sides share the same key discipline**: dedicated keys never leave their machine, and `authorized_keys` pins the source address.
+
+| Direction | What |
+|---|---|
+| Phone → desktop | dispatch long jobs: large-file reverse engineering, batch compiles, index builds |
+| Desktop → phone | route code through the phone gateway's model quota (accounts live on the phone) |
+| Both ways | file transfer (scp, no third party); agent protocols driving each other |
+
+| Phone → desktop | dispatch long jobs: large-file reverse engineering, batch compiles, index builds |
+| Desktop → phone | route code through the phone gateway's model quota (accounts live on the phone) |
+| Both ways | file transfer (scp, no third party); agent protocols driving each other |
+
+**The machine's state at writing: powered off, unreachable.** That is itself what a multi-instance form factor really looks like — nodes come and go, and the point of the overlay is that **a node rejoins automatically when online and bothers nobody when offline**. The phone's memory holds this machine's address and role; once it boots and joins, everything continues.
+
+---
 ## Host coexistence design
 
 The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:

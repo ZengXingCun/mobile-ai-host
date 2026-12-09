@@ -879,6 +879,57 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 所以搭一次，三样都有：人能登进去、agent 能连过去、文件能互相传。
 
 ---
+### 同一套形态的另一台实例：桌面端的孪生 / The other instance of the same form factor: the desktop twin
+
+前文的架构图里有一个「桌面 DSH」节点。这里展开它：**它不是一台普通开发机，而是同一套形态在 x86 上的第二个实例。**
+
+**这一节的部分内容来自记忆而非当前实测**——写作时那台机器处于关机状态。凡未验证处均标注。
+
+#### 硬件与系统形态 / Hardware and OS form
+
+| 项 / Item | 值 / Value |
+|---|---|
+| 宿主 / Host | Windows PC |
+| 虚拟化 / Virtualization | WSL2（真 Linux 内核 / a real Linux kernel） |
+| 架构 / Arch | x86_64 |
+| 发行版 / Distro | Ubuntu 26.04 |
+| 网络 / Network | WSL mirrored 模式（与宿主共享 IP）+ EasyTier 节点 |
+
+**与手机的分工**：x86_64 上的 Ghidra 与编译工具链跑起来比 arm64 快得多——重活给这台；判断与随时在场给手机。
+
+#### 里面的东西 / What lives inside
+
+- **DSH（同样的 Harness）**：同样的 `--profile web`，同插件组合（记忆 + 免鉴权），记忆系统也是同样的三层结构——**两个实例的记忆各自独立**，重要的结论显式写回，否则会分叉。
+- **EasyTier 节点**：加入同一张覆盖网络，虚拟地址固定。两台机器可以互 SSH（`ssh -p <port> root@<virtual-ip>`，各自持有对方的专用密钥），agent 与 agent 之间也可以互相驱动。
+- **逆向工具链**：x86_64 版的 Ghidra、jadx 一整套。arm64 上也能跑，但大文件分析交给这台更快。
+- **编译能力**：完整的目标工具链。手机侧重验证，桌面侧重产出。
+
+#### 自启与保活：与手机侧同形不同法 / Autostart and keep-alive: same shape, different means
+
+**问题同源**：WSL 实例不是常开的——Windows 会把闲置的 VM 挂起，挂起时网络全断，覆盖网络上这台节点就「消失」了。手机侧防的是「终端关闭拖垮 mount ns」，这里防的是「宿主闲置回收整个 VM」。
+
+两道防线（均为配置层面的常规做法）：
+
+1. **`.wslconfig` 里关掉闲置挂起**（`vmIdleTimeout` 设为不挂起）。VM 常驻，网络不断。
+2. **mirrored 网络模式**（`networkingMode=mirrored`）：WSL 与宿主共享网络接口，EasyTier 与 SSH 的端口直接暴露在宿主上，不需要端口转发。
+
+WSL 侧本身有 systemd，服务自启用常规的 systemd unit 即可——**与手机侧的 `service.d` 不同，这里不需要自造守护机制**，因为 mount ns 问题不存在：WSL 的文件系统由 hypervisor 持有，不挂在任何终端上。
+
+**免终端保活的对照**：手机需要 `setsid + sleep infinity` 的 holder；桌面端不需要等价物，但**双端都需要同样的鉴权纪律**——互 SSH 的专用密钥不出各自的机器，`authorized_keys` 限定来源地址。
+
+#### 与手机端的协作模式 / How it cooperates with the phone
+
+| 方向 / Direction | 内容 / What |
+|---|---|
+| 手机 → 桌面 | 下发长任务：大文件逆向、批量编译、索引构建 |
+| 桌面 → 手机 | 用手机网关的模型额度写代码（账号在手机侧维护） |
+| 双向 | 文件互传（scp，不经过第三方）；agent 协议互驱 |
+
+#### 状态透明 / Status transparency
+
+**写作这台机器的状态：关机，不可达。** 这本身就是「多实例形态」的一个真实写照——节点会上下线，覆盖网络的意义正是在于**节点在线时自动回来，不在线时不影响别人**。手机侧的记忆里存着这台机器的地址与角色；它开机入网后，一切照旧。
+
+---
 ## 宿主共存设计 / Host coexistence design
 
 双重形态的难点不是「跑起来」，而是「跑起来之后宿主侧还能当普通手机用」。三项工程决策：

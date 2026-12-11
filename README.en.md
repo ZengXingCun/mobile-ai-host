@@ -31,27 +31,28 @@ Organised as **what it is → what you do with it → how to build it → refere
 | 6 | [The virtual display as a debug sandbox](#the-virtual-display-as-a-debug-sandbox) | hooks and capture off-screen |
 | 7 | [Remote control](#remote-control-the-phone-as-a-pocket-ops-terminal) | router, server, NAS |
 | 8 | [Cooperating with a desktop agent](#cooperating-with-a-desktop-agent) | work from bed |
+| 9 | [Multi-device harness cooperation](#multi-device-harness-cooperation-dispatching-work-to-each-other) | dispatch without a LAN |
 
 ### III · How to build it
 
 | # | Section | In one line |
 |---|---|---|
-| 9 | [Host coexistence design](#host-coexistence-design) | making it a daily phone |
-| 10 | [Measured power profile](#measured-power-profile) | current by scenario |
-| 11 | [The costs (honest)](#the-costs-honest) | the honest side |
-| 12 | [Build walkthrough](#build-walkthrough) | eight-step skeleton |
-| 13 | [Full deployment walkthrough](#full-deployment-walkthrough) | zero-to-one with verification |
-| 14 | [Build notes](#build-notes) | where each step breaks |
+| 10 | [Host coexistence design](#host-coexistence-design) | making it a daily phone |
+| 11 | [Measured power profile](#measured-power-profile) | current by scenario |
+| 12 | [The costs (honest)](#the-costs-honest) | the honest side |
+| 13 | [Build walkthrough](#build-walkthrough) | eight-step skeleton |
+| 14 | [Full deployment walkthrough](#full-deployment-walkthrough) | zero-to-one with verification |
+| 15 | [Build notes](#build-notes) | where each step breaks |
 
 ### IV · Reference
 
 | # | Section | In one line |
 |---|---|---|
-| 15 | [FAQ](#faq) | three questions |
-| 16 | [Live evidence](#live-evidence) | live readings |
-| 17 | [A recorded run](#a-recorded-run) | moving evidence: a checker and a real app |
-| 17 | [On links and sharing](#on-links-and-sharing) | why links are sparse |
-| 18 | [Contact](#contact) | Issues first |
+| 16 | [FAQ](#faq) | three questions |
+| 17 | [Live evidence](#live-evidence) | live readings |
+| 18 | [A recorded run](#a-recorded-run) | moving evidence: a checker and a real app |
+| 19 | [On links and sharing](#on-links-and-sharing) | why links are sparse |
+| 20 | [Contact](#contact) | Issues first |
 
 ---
 
@@ -196,6 +197,7 @@ The model gateway started dropping streams. The AI traced the root cause: an ups
 - **Cross-session working memory** — today's session remembers last week's decisions and the lessons behind them
 - **Parallel operation on a virtual display** — you scroll videos or play a game on the main screen while the agent orders food on the secondary one; the two never interfere (detailed in the next section)
 - **A virtual display as a debug sandbox** — hooks, traffic capture and analysis run on the secondary screen while the main one stays yours; a crash does not disturb what you were doing
+- **Multi-device harness dispatch** — several machines each run an agent; a job is handed over and the result comes back, **without requiring the same LAN**
 
 ---
 
@@ -607,6 +609,8 @@ Following the method above, the path should be: install the EasyTier client on t
 
 If you try it: **validate on a spare device or VM before touching the production NAS**, and **do not give the agent the admin account** — create a separate one with read-only or directory-scoped access.
 
+
+> **The same road carries task dispatch, not just ops.** The next section covers agents handing work to each other — across LAN boundaries as well.
 ### EasyTier on boot: what actually has to happen
 
 The failure mode that bites is not "cannot connect" — it is "it did not come up after reboot, and you noticed three days later". This is the actual arrangement here.
@@ -775,6 +779,8 @@ The phone can run an agent, but it should not run everything. Each side is good 
 | **agent to agent** | the phone's agent drives a desktop DSH over a remote-control protocol | back-and-forth confirmation, multi-turn work |
 | **relay between two agents** | phone agent splits the task → desktop agent executes → results come back | long jobs, overnight runs |
 
+> **None of the three requires the same LAN.** They all ride the overlay from the previous section: direct within a subnet, hole punching or a relay across subnets.
+
 **The second one is the crux.** Run a DSH instance on the desktop, connect to it from the phone over a remote-control channel — send messages, read replies, check state, with no difference from operating locally. You are lying in bed on the phone; the work runs on the desktop's dozen cores.
 
 ### One real pattern
@@ -867,7 +873,142 @@ WSL has systemd of its own, so services autostart via ordinary units — **unlik
 
 **The machine's state at writing: powered off, unreachable.** That is itself what a multi-instance form factor really looks like — nodes come and go, and the point of the overlay is that **a node rejoins automatically when online and bothers nobody when offline**. The phone's memory holds this machine's address and role; once it boots and joins, everything continues.
 
+
+> The next section takes the dispatch path apart end to end: how nodes find each other, how it works without a shared LAN, and where the result lands.
 ---
+## Multi-device harness cooperation: dispatching work to each other
+
+The previous section argued that agents on two machines can work together, but left the mechanics open: **how they connect, who speaks first, where the result lands.** This section covers exactly that. Several machines running the same harness can see each other, hand a job straight over, and the far side opens its own session to do it — then dispatches the result back. **No SSH login, and no human relay.**
+
+### From logging in to handing over
+
+Three ways to make another machine do work; the difference is **who carries the context**:
+
+| Approach | Who acts | Context cost | Use when |
+|---|---|---|---|
+| **SSH direct** | you, or the local agent, typing commands | everything lands locally: commands, output, errors | one command solves it |
+| **Remote-control session** | the local agent drives the far session | the local side must hold the far session state; heavier every turn | multi-turn questioning, per-line confirmation |
+| **Task dispatch** | the far agent decides how | the local side keeps only task and result; the middle does not consume local context | the goal is clear and the process can be delegated |
+
+**The third one hands over, rather than reaches in.** You state the result you want, not the steps; which commands the far side runs, how long it takes, how many times it retries — none of that enters your context.
+
+### A mesh of peers, not a star
+
+```
+        <node-a> ──┐
+                   ├── mesh · any two nodes reachable · bidirectional · no master
+        <node-b> ──┤
+                   │
+        <node-c> ──┘
+```
+
+Three points:
+
+1. **There is no hub.** The phone is not a scheduler; it is merely the node most often online. Desktop dispatches to server and server back to phone just as well.
+2. **Every node both dispatches and executes.** It is the same harness everywhere; the role is decided by who needs what at that moment.
+3. **It chains.** A sends a build job to B; B finishes and dispatches deployment verification to C; the result travels back to A — **each hop is initiated by the far side**, and A never needs to know C.
+
+### Discovery without addresses
+
+Pairing takes one name:
+
+- **Same LAN**: nodes multicast, appear to each other within seconds, no address to fill in.
+- **Multicast blocked** (many routers do by default): click "LAN probe" and it scans the local subnet directly — discovery works as long as the port is open, **without multicast**.
+- **Across subnets or regions**: see the next subsection — overlay network or built-in internet mode.
+- **Port conflicts**: several instances on one machine fall back to random ports automatically, and multicast still finds them — so never locate a machine by memorising a port.
+
+**The point: an address is an implementation detail, not a setting.** You name the machine and keep using the name.
+
+### It does not require the same LAN
+
+This is the most commonly misread part, so it gets its own subsection: **the same LAN is the shortest path, not a precondition.**
+
+| Path | How it connects | Prerequisite |
+|---|---|---|
+| Same LAN | multicast discovery, direct connection | none — works out of the box |
+| Overlay network | the EasyTier overlay from the earlier section pulls both into one virtual subnet | both join the same overlay |
+| Built-in internet mode | paste one authorisation code in the panel; the plugin starts a userspace node by itself | one authorisation; no client install, no Go toolchain |
+| Manual card (config-level) | list the far address and port in config | the far side is reachable (port open or relayed) |
+
+**Functionality is identical once you cross networks.** Discovery, dispatch, result return, task log — exactly as on a LAN. It is **not "full features locally, degraded remotely"**; only latency and bandwidth differ: milliseconds on a LAN, hundreds of milliseconds to seconds per turn across the internet.
+
+**It also works behind NAT.** Hole punching gives a direct link when it succeeds, a relay when it does not — so "home broadband with no fixed public address" and "phone on cellular" are not obstacles. The only real prerequisite is: **both ends can establish some addressable channel.**
+
+**This rides the same network layer as remote control.** The EasyTier overlay, SSH and the agent protocol from the previous sections are three things on one road here: you can log in, agents can connect, tasks can be handed over.
+
+### One dispatch, end to end
+
+```
+You (phone, lying down): "sort these images by content, flag the duplicates"
+  ↓
+Local agent: count first → 800 images, too slow here
+  ↓
+Dispatch → <node-b> (with: the result wanted, the directory to work in, the thread id)
+  ↓
+Far agent: receives → opens a session → decides how to cluster → runs 20 minutes
+  ↓
+Far side dispatches back: the list + exit code + artefact paths
+  ↓
+Local side: result lands in the task log → assembled into a list for you
+  ↓
+You: "keep groups 3, 7, 12; delete the rest"
+  ↓
+Dispatch again (same thread) → far side executes → receipt
+```
+
+**The critical semantics: delivered is not done.** A successful dispatch means the far side **accepted** it; the finished result comes back as **a second dispatch**, landing in the task log. In between, the far side may fail, retry, or ask you something — that happens inside its own session, and you see the final receipt.
+
+### Tasks are first-class
+
+| Concept | What it does |
+|---|---|
+| **Thread id** | multiple messages about one job reuse the same session; the far side remembers earlier conclusions, so you never restate the background |
+| **Working directory** | pins where the far side works, so it does not modify files where you did not expect |
+| **New-session switch** | for "same job, clean context"; the thread stays, the history resets |
+| **Task log** | both directions are recorded: who dispatched, when, what came back, why it failed |
+| **Chained dispatch** | the far side can dispatch onward; A need not know C in advance |
+
+**Why threads must be reused.** Without reuse you re-explain the requirement from scratch every round — the exact opposite of saving context. With reuse, the second round is just "keep groups 3, 7, 12".
+
+### Permissions and boundaries
+
+| Item | Default | Note |
+|---|---|---|
+| write permission for incoming tasks | restricted write | not full disk; LAN and internet can each carry their own preset — own the cost of widening |
+| pairing | off | when on, both ends share a code and mismatched requests are rejected outright |
+| strength of the pairing code | — | it travels in a plaintext header: it stops a stranger who stumbles onto you, **not packet sniffing on the same segment** |
+| corrupted state file | pairing forced on | unreadable state tightens the gate instead of quietly opening it |
+| one-click shutdown | — | LAN and internet modes can be stopped separately, effective immediately and persisted |
+
+**Three hard rules:**
+
+1. **Your own devices only.** This mesh should contain your phone, your desktop, your server. Do not add other people's machines, and do not bridge networks you do not own.
+2. **The console never leaves the host.** The local harness web console listens on loopback only — it can drive the entire agent, so there is no reason to expose it to a subnet.
+3. **Consequential actions stop for a human.** The dispatcher may widen permissions per transport, but **deleting data, changing system config, touching production services** should be dispatched with an explicit "stop and ask first", not run end to end.
+
+### When not to dispatch
+
+| Situation | Why | Instead |
+|---|---|---|
+| the far node is offline | dispatch only queues; it will not wake the machine | wake it, or use a node that is up |
+| millisecond round trips | hundreds of ms to seconds per turn across networks | do it locally, or a one-shot SSH command |
+| moving large files | the task channel carries instructions and results, not gigabyte artefacts | `scp` / `rsync` over the same network |
+| you must judge each step | the far agent works autonomously and does not ask mid-way | a remote-control session, one confirmed turn at a time |
+| a single one-off command | dispatch overhead exceeds the benefit | SSH direct |
+
+**The last row is the one most often ignored: not every cross-machine action deserves the task channel.** The test is "does the far side need to decide the process?" If yes, dispatch; if no, SSH.
+
+### How it fits
+
+- **Two sections back (remote control)**: a human reaches devices — network layer plus SSH.
+- **Previous section (cooperating with a desktop agent)**: the idea of agent-to-agent, still at the level of intent.
+- **This section**: turns that intent into machinery — discovery, crossing networks, dispatch, return, record.
+- **Next section (host coexistence)**: back to one machine, on how all of this coexists with a daily phone.
+
+Set the network up once and you get three things: **a human can log in, agents can connect, tasks can be handed over.** Which is also why "multi-device" is not about bolting machines together — it is about **letting each keep its own judgement and exchanging only results when needed**.
+
+---
+
 ## Host coexistence design
 
 The hard part of this dual form factor isn't getting it running — it's keeping the host usable as a normal phone afterwards. Three engineering decisions:
@@ -1278,6 +1419,11 @@ All three flags are required:
 ```sh
 ss -ltnp | grep 3080
 # expect: LISTEN 127.0.0.1:3080  users:(("node",...))
+```
+
+Once it connects, continue:
+
+```sh
 curl -sI http://127.0.0.1:3080 | head -1
 ```
 

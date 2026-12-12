@@ -33,27 +33,28 @@
 | 7 | [원격 제어](#원격-제어-스마트폰이-곧-휴대용-운영-단말--remote-control-the-phone-as-a-pocket-ops-terminal) | 공유기·서버·NAS |
 | 8 | [데스크톱 agent와의 협업](#데스크톱-agent와의-협업--cooperating-with-a-desktop-agent) | 침대에서 돌린다 |
 | 9 | [다중 기기 harness 협업: 서로에게 작업 넘기기](#다중-기기-harness-협업-서로에게-작업-넘기기--multi-device-harness-cooperation-dispatching-work-to-each-other) | LAN이 달라도 넘길 수 있음 |
+| 10 | [분산 에이전트 연동: 원격 연산·네 채널·MCP 도구 브리지](#분산-에이전트-연동-원격-연산네-채널mcp-도구-브리지--distributed-agent-interlink-remote-compute-four-channels-and-an-mcp-bridge) | 상주 인스턴스 두 대 사이의 양방향 |
 
 ### 3 · 어떻게 만드는가 / How to build it
 
 | # | Section | In one line |
 |---|---|---|
-| 10 | [호스트 공존 설계](#호스트-공존-설계--host-coexistence-design) | 일상 기기로 만들기 |
-| 11 | [실측 소비전력](#실측-소비전력--measured-power-profile) | 상황별 전류 |
-| 12 | [대가(솔직하게)](#대가솔직하게--the-costs-honest) | 솔직한 측면 |
-| 13 | [조립 절차](#조립-절차--build-walkthrough) | 여덟 단계 골격 |
-| 14 | [전체 배포 절차](#전체-배포-절차--full-deployment-walkthrough) | 검증 명령이 붙은 0에서 1 |
-| 15 | [조립 절차 상세](#조립-절차-상세--build-notes) | 각 단계에서 막히는 곳 |
+| 11 | [호스트 공존 설계](#호스트-공존-설계--host-coexistence-design) | 일상 기기로 만들기 |
+| 12 | [실측 소비전력](#실측-소비전력--measured-power-profile) | 상황별 전류 |
+| 13 | [대가(솔직하게)](#대가솔직하게--the-costs-honest) | 솔직한 측면 |
+| 14 | [조립 절차](#조립-절차--build-walkthrough) | 여덟 단계 골격 |
+| 15 | [전체 배포 절차](#전체-배포-절차--full-deployment-walkthrough) | 검증 명령이 붙은 0에서 1 |
+| 16 | [조립 절차 상세](#조립-절차-상세--build-notes) | 각 단계에서 막히는 곳 |
 
 ### 4 · 참고 / Reference
 
 | # | Section | In one line |
 |---|---|---|
-| 16 | [FAQ](#faq) | 자주 나오는 세 질문 |
-| 17 | [실측 증거](#실측-증거--live-evidence) | 이 기기의 실측값 |
-| 18 | [실측 영상](#실측-영상--a-recorded-run) | 움직이는 증거: 검출 환경 + 가상 화면 실앱 |
-| 19 | [링크와 공유에 대하여](#링크와-공유에-대하여--on-links-and-sharing) | 링크를 절제하는 이유 |
-| 20 | [연락](#연락--contact) | Issues 우선 |
+| 17 | [FAQ](#faq) | 자주 나오는 네 질문 |
+| 18 | [실측 증거](#실측-증거--live-evidence) | 이 기기의 실측값 |
+| 19 | [실측 영상](#실측-영상--a-recorded-run) | 움직이는 증거: 검출 환경 + 가상 화면 실앱 |
+| 20 | [링크와 공유에 대하여](#링크와-공유에-대하여--on-links-and-sharing) | 링크를 절제하는 이유 |
+| 21 | [연락](#연락--contact) | Issues 우선 |
 
 ---
 
@@ -138,7 +139,32 @@
 
 > **그림의 `:<gw-a>`, `:<gw-b>`, `10.<a>.<b>` 는 자리표시자입니다.** 포트와 세그먼트는 설정에서 직접 정하는 것이며, 양쪽이 일치하면 무엇이든 됩니다. 본문에서 가린 이유는 실제 포트와 세그먼트가 환경 지문이기 때문입니다 — 독자에게 참고 가치가 없고, 대조에 쓰일 수 있습니다.
 
-### 두 장을 이어 보기 / Joining the two
+### 그림 3 · 상주하는 두 인스턴스의 네 채널 / Diagram 3 · four channels between two resident instances
+
+```
+C · 스마트폰 (상주, 당신과 함께)
+├─ 도구    로컬 조작 · 가상 화면 · 캡처
+├─ 모델    게이트웨이 :<gw-a> :<gw-b>
+└─ 메모리  런타임 / 문서 / 장기 저장소
+        │
+        │  1  오버레이 (암호화 · 홀 펀칭/릴레이 · 고정 주소)
+        │  2  SSH + 포트 포워딩 (사람이 들어가는 뒷문, 콘솔 상호)
+        │  3  태스크 채널 (token 헤더 · 스레드 재사용 · 결과)
+        │  4  MCP 도구 브리지 (능력을 tools로 · 산출물은 HTTP)
+        │
+        │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+        │
+W · 데스크톱 (상주, 연산)
+├─ 도구    빌드 · GPU · 대용량 파일 · 트랜스코딩
+├─ 모델    로컬 모델 (선택)
+└─ 메모리  세 계층 (C와 독립)
+```
+
+**이 그림이 답하는 것은 "두 상자 사이에 실제로 무엇이 있나"입니다.** **C = 스마트폰 쪽 상주 인스턴스, W = 데스크톱 쪽 상주 인스턴스**; 1~4는 서로 경쟁하는 네 가지 설계가 아니라 한 링크 위의 네 가지 능력입니다 — 자세한 내용은 「분산 에이전트 연동」 절에 있습니다.
+
+**W 쪽의 「로컬 모델 (선택)」은 데스크톱도 자체 모델 서비스를 둘 수 있다는 뜻입니다(포트 표기는 구성에 따름). C 쪽의 두 게이트웨이는 앞서 쓴 표기를 그대로 씁니다.** 양쪽 모두 게이트웨이를 둘 수 있다 — 이것이 "어느 쪽 할당량이 편한지로 고른다"는 의미입니다.
+
+### 세 장을 이어 보기 / Joining the three
 
 | 원하는 것 / You want | 어느 그림 / Which | 관련 구성 요소 / Components |
 |---|---|---|
@@ -146,6 +172,7 @@
 | 폰이 다른 기기를 구동(운영, 투입) | 그림 2·바깥 | EasyTier + SSH / agent 프로토콜 |
 | 다른 기기가 폰의 모델 할당량 사용 | 그림 2·안쪽 | EasyTier + 게이트웨이 :<gw-a> / :<gw-b> |
 | 폰과 데스크톱이 하나의 긴 작업 | 둘 다 | 그림 1이 판단, 그림 2가 연산 |
+| 상주 인스턴스 두 대가 서로의 도구를 호출(연동과 MCP) | 그림 3 | 오버레이 + SSH + 태스크 채널 + MCP 브리지 |
 
 ### 계층별 역할 / Layer responsibilities
 
@@ -424,6 +451,8 @@ am force-stop <pkg>        # 즉시 회수
 ## 가상 화면을 디버그 샌드박스로 / The virtual display as a debug sandbox
 
 배달은 입문 예제입니다. 이 구성의 진짜 가치는 여기에 있습니다: **"앱을 디버깅하는 일"과 "폰을 쓰는 일"을 완전히 분리할 수 있다**는 것.
+
+**경계를 먼저 적습니다: 이 장의 모든 작업은 자신이 소유하거나 명시적으로 허가받은 기기와 앱에서만 합니다 — 자신의 빌드, 자신의 계정.**
 
 ### 왜 가상 화면이 적합한가 / Why the virtual display is the right place
 
@@ -813,6 +842,65 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **There is no centre.** Use whoever is online, whichever account quota fits better.
 
+### 게이트웨이는 어디에 둘까: 라우터인가 스마트폰인가 / Where the gateway lives: router or phone
+
+앞 절은 "어느 노드가 온라인이든 그 노드의 게이트웨이를 쓸 수 있다"고 말했습니다. 그렇다면 **첫 게이트웨이**는 어디에 두어야 할까요? 두 후보 모두 성립합니다 — 라우터와 스마트폰은 보통 집에서 24시간 켜 두는 유이한 기기입니다. 선택은 취향이 아니라 네 가지 제약의 문제입니다.
+
+**The previous section said "whichever node is online, its gateway is usable". So where should the first gateway live? Both candidates work — the router and the phone are usually the only two boxes in a home that stay on around the clock. The choice is not taste; it is four constraints.**
+
+#### 네 가지 판단 기준 / Four constraints
+
+| # | 제약 / Constraint | 라우터 / Router | 스마트폰 / Phone |
+|---|---|---|---|
+| 1 | **상시 가동과 전력 / uptime and power** | 연중 꺼지지 않고 기기 전체가 5–15 W | 늘 충전 중이거나 큰 배터리로 버팀, 유휴 시 밀리와트 수준 |
+| 2 | **여유 자원 / headroom** | 구형은 128–256 MB, 단일 코어 MIPS/ARM — Node 런타임을 올릴 자리가 없음; 최근 ARM64 + 512 MB 이상은 컨테이너가 돎 | 8–16 GB, 일상 사용 후에도 몇 GB가 남음 |
+| 3 | **유지보수성 / maintainability** | 런타임과 의존성이 벤더 펌웨어에 묶여 Node/Python 버전이 수년 뒤처짐 | chroot 안에서 apt/npm이 완전히 동작, 무엇이든 설치 가능 |
+| 4 | **정전 복구 / power-loss recovery** | 전원이 돌아오면 스스로 기동 — 설정해 두었다면 | 자동 기동 목록이 끌어올림, 수십 초 느림 |
+
+#### 이 구성에서 스마트폰에 두는 이유 / Why this setup hosts it on the phone
+
+솔직히 말하면 **스마트폰이 게이트웨이로 더 나아서가 아니라, 이 라우터가 너무 낡았기 때문입니다.** 남은 메모리로는 수십 MB짜리 상주 프로세스조차 감당하지 못합니다 — 기동하자마자 회수되거나, 아예 돌릴 런타임이 없습니다. 스마트폰에 두는 것은 **하드웨어에 밀려난 선택**이지, 이 형태의 미덕이 아닙니다.
+
+**To be honest: not because a phone makes a better gateway, but because this router is too old.** Its remaining memory cannot hold a resident process of a few tens of MB — it gets reclaimed on start, or there is no runtime that runs at all. Hosting on the phone is a **choice forced by hardware**, not a virtue of the form factor.
+
+스마트폰 쪽의 실측 비용:
+
+| 항목 / Item | 판독값 / Reading |
+|---|---|
+| 게이트웨이 RSS | 수십 MB |
+| 유휴 CPU | < 1%, 요청이 올 때만 깨어남 |
+| 기기 전체 유휴 | 밀리와트 수준(전력 절 참조) |
+| 배터리의 역할 | 내장 UPS: 짧은 정전에도 서비스가 끊기지 않음 |
+
+대가도 똑같이 솔직하게 적습니다:
+
+| 대가 / Cost | 설명 / Note |
+|---|---|
+| 유지보수 중단 | 재부팅과 업그레이드가 서비스를 내림; 호출자는 재시도해야 함 |
+| 만충 배터리 | 상시 충전은 셀을 늙게 함; 냉각과 충전 정책을 계획할 것 |
+| 유지보수 결합 | 업그레이드 주기가 스마트폰과 하나로 묶여 함께 고장 남 |
+| 부하 시 발열 | 지속적인 동시 요청은 발열을 키움; 동시성과 로그량을 제한할 것 |
+
+#### 라우터로 옮겨야 할 때 / When to move it to the router
+
+- 집의 기기가 늘어날 때: 게이트웨이가 한 기기의 부속에서 온 가족이 함께 쓰는 계정으로 바뀝니다
+- 스마트폰이 오랫동안 오프라인이 될 때
+- 최근 라우터나 소프트 라우터로 바꿀 때: ARM64, 512 MB–2 GB, 컨테이너나 네이티브 바이너리가 도는 기기
+
+**이전 점검 목록, 클라이언트 변경 없음:**
+
+1. 새 호스트가 **같은 가상 주소와 같은 포트**를 그대로 씁니다 — 이것이 모든 클라이언트의 설정 수정을 면제하는 조건입니다
+2. 런타임을 설치하고 계정과 설정을 가져옵니다(먼저 민감 정보를 가린 사본을 백업)
+3. 24시간 동안 둘을 함께 돌리며 성공률과 지연을 비교합니다
+4. 클라이언트의 DNS/레코드를 전환하고, 이전 호스트는 롤백용으로 일주일 남깁니다
+5. 롤백 조건을 미리 고정합니다: 오류율 상승이나 첫 token 지연 두 배면 되돌립니다
+
+#### 결론 / The conclusion
+
+"라우터냐 스마트폰이냐"는 취향의 문제가 아니라 네 가지 제약의 함수입니다. **라우터는 상시 가동과 네트워크 위치에서 이기고, 스마트폰은 여유 자원과 도구에서 이깁니다.** 이 특정 라우터는 둘 다 지므로 여기서는 게이트웨이가 스마트폰에 있습니다; 라우터를 바꾸면 같은 설정이 통째로 옮겨가고 클라이언트는 한 줄도 고치지 않습니다.
+
+**"Router or phone" is not a matter of taste — it is a function of four constraints. The router wins on uptime and network position; the phone wins on headroom and tooling.**
+
 ---
 
 ## 데스크톱 agent와의 협업 / Cooperating with a desktop agent
@@ -1053,7 +1141,7 @@ WSL에는 systemd가 있어 서비스 자동기동은 일반 systemd unit으로 
 |---|---|---|
 | 수신 작업의 쓰기 권한 | 제한 쓰기 | 디스크 전체 권한은 주지 않음; LAN과 인터넷이 각각 프리셋을 가질 수 있고, 넓힌 대가는 스스로 감수 |
 | 페어링 | 꺼짐 | 켜면 양쪽이 같은 코드를 쓰고, 코드가 맞지 않는 요청은 곧바로 거부 |
-| 페어링 코드의 강도 | — | 평문 헤더로 오갑니다. 잘못 붙은 낯선 기기는 막지만, **같은 세그먼트의 패킷 캡처는 막지 못합니다** |
+| 페어링 코드의 강도 | — | 헤더는 평문으로 오갑니다. 잘못 붙은 낯선 기기는 막습니다. 오버레이를 거치면 링크 전체가 암호화되며, **맨 세그먼트로 직접 연결할 때만 같은 세그먼트의 도청을 막지 못합니다** |
 | 상태 파일 손상 | 페어링 강제 켜기 | 읽을 수 없으면 조이는 쪽으로, 파일이 깨졌다고 조용히 열어 두지 않음 |
 | 원클릭 차단 | — | 근거리망과 인터넷 모드를 따로 멈출 수 있고, 즉시 적용되며 지속됨 |
 
@@ -1080,11 +1168,422 @@ WSL에는 systemd가 있어 서비스 자동기동은 일반 systemd unit으로 
 - **앞앞 절(원격 제어)**: 사람이 기기에 닿습니다 — 망 계층 + SSH.
 - **앞 절(데스크톱 agent와의 협업)**: 'agent 대 agent'를 제기했지만 아직 발상 단계.
 - **이 절**: 그 발상을 기구로 만듭니다 — 발견, 망 넘기, 넘김, 반송, 기록.
-- **다음 절(호스트 공존)**: 다시 단일 기기로 돌아와, 이 모든 것이 일상용 폰과 어떻게 공존하는지.
+- **다음 절(분산 에이전트 연동)**: 상주 인스턴스 두 대 사이의 네 채널 — 오버레이, SSH와 포워딩, 태스크 채널, MCP 브리지.
 
 망을 한 번 세우면 세 가지가 같이 옵니다: **사람이 들어갈 수 있고, agent가 접속할 수 있고, 작업을 서로 넘길 수 있습니다.** '다중 기기'가 기기 몇 대를 붙여 놓는 일이 아니라 **각자가 판단력을 그대로 쥐고 필요할 때만 결과를 주고받는 일**이라는 설명도 여기서 나옵니다.
 
 ---
+
+## 분산 에이전트 연동: 원격 연산·네 채널·MCP 도구 브리지 / Distributed agent interlink: remote compute, four channels and an MCP bridge
+
+앞의 두 절은 사람이 다른 기기에 닿는 방법과 작업을 넘기는 방법을 다뤘습니다. 이 절은 그 아래층을 채웁니다: **둘 다 상주하는 두 인스턴스 사이에 실제로 무엇이 걸려 있는가.** 스마트폰 쪽 인스턴스를 **C**, 데스크톱 쪽을 **W**라고 부릅니다. 어느 쪽도 주인이 아닙니다 — C는 곁에 있음, 봄, 탭함, 판단함에서 이기고, W는 연산, GPU, 큰 파일에서 이깁니다. 어느 쪽이든 상대의 도구를 부를 수 있고, 방향은 그때의 작업이 정합니다.
+
+**The last two sections covered how a human reaches another machine and how tasks get dispatched. This section fills in the layer underneath: what is actually strung between two instances that both stay resident.** Call the phone-side instance **C** and the desktop-side one **W**. Neither is the master — C wins on being present, seeing, tapping and judging; W wins on compute, GPU and large files. Either can call the other's tools, and direction is decided by the task at hand.
+
+### "둘 다 상주"가 성질을 바꾸는 이유 / Why "both resident" changes the nature of it
+
+| 구성 / Setup | 장애를 다루는 방식 / How failure is handled | 결과 / Consequence |
+|---|---|---|
+| 가끔 연결 / connect occasionally | 다음에 다시 시도 / retry some other time | 링크는 자원이지 인프라가 아님 / the link is a resource, not infrastructure |
+| 둘 다 상주 / both resident | 스스로 돌아와야 하고 의미는 그대로 / it must come back by itself, semantics unchanged | 링크가 인프라가 됨: 고정 주소, 자기 치유, 관측 가능 / the link becomes infrastructure: stable addresses, self-healing, observable |
+
+**따라서 설계 목표가 "연결된다"에서 "스스로 돌아온다"로 바뀝니다.** 아래 네 채널은 각자 재연결과 생존 확인을 갖고 있고, 어느 것도 사람이 찔러 줄 필요가 없습니다.
+
+**The design goal therefore shifts from "it connects" to "it comes back by itself".** Each of the four channels below carries its own reconnect and liveness checks; none needs a human to poke it.
+
+### 계층별 상세: 그림 3의 확장 / Layered detail: Diagram 3 expanded
+
+```
+C · 스마트폰 (Android + Ubuntu chroot)
+├─ 진입    로컬 DSH :3080 (메인 화면 / 타일 / 캡슐); W 패널을 보려면 → 로컬 :<fwd-b> (루프백만, W:3080으로 전달)
+├─ 도구    MCP server :<mcp-port> (tun만) · 캡처 / 입력 / 파일 / 셸 / 센서
+├─ 태스크  mesh 채널 :<mesh-port> (token 헤더) · 전달 / 스레드 / 반환 / 기록
+├─ 모델    게이트웨이 :<gw-a> :<gw-b>
+├─ 메모리  런타임 / 문서 / 장기 저장소
+└─ 키퍼    부팅 목록 → 워치독 60s → 포워드 키퍼 (flock + 백오프)
+                 │
+                 │  EasyTier 오버레이 (노드 간 암호화 · 홀 펀칭/릴레이)
+                 │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+                 │
+W · 데스크톱 (Windows + WSL2)
+├─ 진입    로컬 DSH :3080; C 패널을 보려면 → 로컬 :<fwd-a> (루프백만, C:3080으로 전달)
+├─ 도구    MCP server :<mcp-port> (tun만) · 빌드 / GPU / 대용량 파일 / 트랜스코딩
+├─ 태스크  mesh 채널 :<mesh-port> (token 헤더)
+├─ 접속    sshd :<ssh-port> (키 인증 · 출처 제한)
+├─ 메모리  세 계층 (C와 독립)
+└─ 키퍼    systemd · 유휴 중지 없음 · 미러링 네트워크
+```
+
+**이것은 서로 경쟁하는 네 가지 설계가 아니라 한 링크 위의 네 가지 능력입니다.** ①이 없으면 나머지 셋은 말할 주소조차 없습니다. ②가 없으면 뭔가 깨졌을 때 사람이 들어갈 수 없습니다. ③이 없으면 모든 작업을 한 단계씩 타이핑해야 합니다. ④가 없으면 상대의 특정 능력이 필요한 모든 일이 맞춤 스크립트가 됩니다.
+
+**These are not four competing designs but four capabilities on one link.** Without ①, the other three have no addresses to speak of. Without ②, a human cannot get in when something breaks. Without ③, every task has to be typed step by step. Without ④, anything that needs one specific capability on the far side turns into a bespoke script.
+
+### 네 채널은 각각 무엇을 위한 것인가 / What each channel is for
+
+| # | 채널 / Channel | 운반 / Carrier | 대표 포트 / Typical port | 인증 / Auth | 끊길 때 / On loss |
+|---|---|---|---|---|---|
+| ① | 오버레이 / overlay | L3 가상 서브넷 / an L3 virtual subnet | — | 오버레이 자체의 노드 키 / the overlay's own node keys | keeper가 백오프로 재연결 / keeper reconnects with backoff |
+| ② | SSH와 포워딩 / SSH and forwards | 사람 로그인, 콘솔 포워딩 / human login, console forwarding | `:<ssh-port>` · `:<fwd-a>` · `:<fwd-b>` | 방향마다 키 하나, 소스 제한 / one key per side, source-restricted | 포워드 keeper가 재연결 / forward keeper reconnects |
+| ③ | 태스크 채널 / task channel | 위임, 스레드, 결과, 로그 / dispatch, threads, results, logs | `:<mesh-port>` | `X-Dsh-Mesh-Token` | 큐에 넣거나 명시적으로 실패 / queue or fail explicitly |
+| ④ | MCP 브리지 / MCP bridge | `tools/list` · `tools/call` · 파일 다운로드 | `:<mcp-port>` | 같은 token / the same token | 크게 실패, 조용한 다운그레이드 없음 / fail loudly, never silently downgrade |
+
+### 채널 1 · 먼저 안정된 주소 / Channel 1 · a stable address first
+
+기기 간 설계에서 가장 먼저 죽는 것은 서비스가 아니라 주소입니다. WiFi 전환, DHCP 갱신, WSL 재시작이 모두 "지난번 그 IP"를 무효로 만듭니다. 해법은 하나뿐입니다: **주소를 LAN이 아니라 오버레이가 나눠 주게 하는 것.**
+
+- 모든 노드가 하나의 망에 참여하고, 물리 망이 바뀌어도 살아남는 고정 가상 IPv4를 받습니다
+- 노드는 이름으로 서로를 부르고, 설정에 IP를 하드코딩하지 않습니다
+- 노드는 서로에게 영향 없이 들고 납니다: W의 전원이 꺼져도 C는 계속 일하고, 그 채널만 끊깁니다
+- 생존 확인은 "아까 봤다"가 아니라 "가상 주소에 닿고 포트가 응답한다"입니다
+
+**주소가 그래도 흔들릴 때.** 프로세스는 시작할 때 이름이 붙은 인터페이스에서 IPv4를 **새로 읽어** 두고, 찾으면 거기에 바인딩하고 없으면 루프백으로 떨어집니다 — `0.0.0.0`에 묶고 기대하는 것보다, 한 라운드를 못 쓰는 편이 낫습니다. 이 규칙은 노출의 마스터 스위치이기에 채널 4에서 다시 나옵니다.
+
+**When the address drifts anyway.** On start, the process reads the IPv4 **fresh** from a named interface, binds it if found, and falls back to loopback otherwise — better a round that is unavailable than binding `0.0.0.0` and hoping. This rule returns in channel four, because it is the master switch for exposure.
+
+### 채널 2 · SSH: 사람이 들어가는 뒷문, 그리고 콘솔 포워딩 / Channel 2 · SSH: a human back door, and consoles forwarded
+
+여기서 SSH는 원격 로그인만이 아니라 세 가지 일을 합니다:
+
+1. **사람이 들어가는 뒷문** — 뭔가 깨졌을 때 자기 치유를 기다리지 않고 들어가 프로세스, 포트, 로그를 봅니다
+2. **콘솔 포워딩** — 양쪽 웹 콘솔은 루프백만 듣습니다; 상대 패널을 보려면 인터페이스에 바인딩하지 말고 **로컬 루프백으로 포워딩**합니다
+3. **파일과 일회성 명령** — 태스크 채널을 점유하면 안 되는 작은 전송과 단발 명령
+
+| 항목 / Item | 실제 / Practice |
+|---|---|
+| 리슨 / listen | 가상 서브넷이 닿는 곳에만 바인딩, 공인 쪽은 절대 아님 / bind only where the virtual subnet can reach it, never the public side |
+| 인증 / auth | 방향마다 **전용** 키(일상 키가 아님); `authorized_keys`는 소스로 제한 / a **dedicated** key per direction (not your everyday key); `authorized_keys` restricted by source |
+| 콘솔 / console | 양쪽 모두 `127.0.0.1`에 바인딩; 상대 콘솔은 `-L`로 접근 / both sides bind `127.0.0.1`; reach the far console with `-L` |
+| 유지 / keep-alive | keeper가 잠금을 쥐고 백오프로 재연결, 터미널에 묶이지 않음 / a keeper holds a lock and reconnects with backoff; never tied to a terminal |
+| 생존 확인 / liveness | `pgrep -f`가 아니라 `/proc/<pid>/cmdline`과 `comm`을 읽음 / read `/proc/<pid>/cmdline` and `comm`, not `pgrep -f` |
+
+**콘솔이 실제 인터페이스에 바인딩되면 안 되는 이유.** 그 포트는 agent 전체를 구동합니다 — 기계의 완전한 제어와 같습니다. 서브넷에 바인딩하면 그 제어를 서브넷에 닿는 모든 것에 넘깁니다; 루프백 + 포워딩은 **키를 가진 사람이 연결을 시작할 때만** 넘깁니다. 설계 전체에서 가장 양보할 수 없는 규칙입니다.
+
+**Why the console must not bind a real interface.** That port drives the whole agent — it is equivalent to full control of the machine. Binding it to a subnet hands that control to anything that can reach the subnet; loopback plus a forward hands it **only to whoever holds a key and initiates the connection**. This is the least negotiable rule in the whole design.
+
+**포워딩은 양방향입니다.** C는 W의 패널이 필요하고 W는 C의 패널이 필요합니다: 방향마다 터널 하나, 키 하나, keeper 하나. 한쪽 재부팅은 그 터널만 죽이고 다른 쪽은 계속 돕니다 — **양방향은 대칭이 아니라 두 다리가 독립**입니다.
+
+**Forwards run both ways.** C needs W's panel and W needs C's: one tunnel, one key and one keeper per direction. A reboot on either side kills only that one tunnel while the other keeps running — **bidirectional is not symmetric; the two legs are independent**.
+
+### 채널 3 · 컨텍스트를 태우지 않고 위임하기 / Channel 3 · dispatching without burning context
+
+앞 절이 기구를 다뤘습니다. 상주가 세 가지 규칙을 더합니다:
+
+| # | 규칙 / Rule | 이유 / Why |
+|---|---|---|
+| 1 | **작업마다 스레드 id 하나를 재사용** / **reuse one thread id per job** | 상대가 앞선 라운드를 기억하므로 2라운드에서 배경을 다시 설명할 필요가 없음 / the far side remembers earlier rounds; round two need not restate the background |
+| 2 | **정정·취소·손절은 새 스레드를 엽니다** / **corrections, cancellations and stop-losses open a new thread** | 옛 스레드 안의 늦은 취소는 "여전히 유효"로 읽힘 / a late cancellation inside an old thread gets read as "still valid" |
+| 3 | **페이로드에 상한(대략 2천 자)** / **payloads are capped (roughly two thousand characters)** | 긴 설명은 잘려서 상대가 절반만 실행함 / long descriptions get truncated and the far side executes half of it |
+
+**사람들이 걸려 넘어지는 것은 두 번째 규칙입니다.** 실측 사례: 옛 스레드 안에서 보낸 취소를, 상대는 원래 작업을 계속 돌렸고 누가 알아채기까지 30분이 넘게 걸렸습니다. **결론: 정정은 항상 새 스레드로 열고, 첫 줄은 "이전 스레드는 무효이니 실행을 멈추라"입니다.**
+
+**Rule two is the one people trip on.** A measured case here: a cancellation sent inside the old thread, and the far side kept running the original job for over half an hour before anyone noticed. **Conclusion: corrections always open a new thread, whose first line is "the previous thread is void, stop executing it".**
+
+**큰 페이로드를 태스크 채널로 밀어 넣지 마십시오.** 그 채널은 지시와 결과용이고, GB급 산출물은 파일 엔드포인트(채널 4)나 `rsync`로 갑니다 — 아니면 잘리거나 상대의 메모리를 먹습니다.
+
+**Do not squeeze large payloads through the task channel.** It is for instructions and results; gigabyte artefacts go through the file endpoint (channel four) or `rsync`, otherwise they are either truncated or they eat the far side's memory.
+
+### 스마트폰이 빌드를 감당하지 못할 때 / When the phone cannot hold the build
+
+이것은 "데스크톱을 잠깐 빌리는" 일이 아니라 이 형태의 가장 단단한 요구입니다: **스마트폰은 판단하고 검증할 수 있지만, 큰 빌드는 그 일이 아닙니다.** 메모리 피크, 전 코어 처리량, 열 상한, 지속 쓰기 — 넷 중 스마트폰은 최소 셋을 집니다.
+
+**This is not "casually borrowing the desktop" — it is the hardest requirement of the whole form factor: the phone can judge and verify, but large builds are not its job.** Peak memory, all-core throughput, thermal ceiling, sustained writes: the phone loses at least three of the four.
+
+| 작업 / Task | 스마트폰 가능 여부 / Feasible on the phone | 실제 병목 / Real bottleneck | 데스크톱 / On the desktop |
+|---|---|---|---|
+| 대형 C/C++(커널, 네이티브 라이브러리, AOSP 모듈) / large C/C++ (kernel, native libs, AOSP modules) | 불가 / no | 20 GB급 피크, 몇 시간의 전 코어 작업 / 20 GB-class peaks, hours of all-core work | 30–90분 / 30–90 min |
+| 다중 모듈 JVM(Gradle) / multi-module JVM (Gradle) | 겨우, 그리고 스로틀링 / barely, and it throttles | 빌드 데몬만 3 GB 이상 / the build daemon alone eats 3 GB+ | 5–15분 / 5–15 min |
+| Rust와 크로스 빌드 / Rust and cross builds | 돌지만 느림 / runs, slowly | 의존성 다운로드와 빌드 캐시 / dependency downloads and build caches | 2–10분 / 2–10 min |
+| 대형 파일 리버스 엔지니어링 / large-file reverse engineering | 약 1.5시간, 그리고 뜨거워짐 / ~1.5 h and it gets hot | 힙 크기와 CPU 시간 / heap size and CPU time | 훨씬 빠름 / much faster |
+| 트랜스코딩, 배치 이미지 / transcoding, batch images | 돌지만 버거움 / runs, struggles | 쓸 만한 하드웨어 인코딩 경로가 없음 / no usable hardware encode path | GPU 가속 / GPU-accelerated |
+| GB급 산출물 / GB-scale artefacts | 저장 공간과 쓰기 수명이 모두 문제 / storage and write endurance both count | 지속 쓰기 증폭 / sustained write amplification | 디스크는 저렴 / disks are cheap |
+
+**세 가지 방아쇠 — 하나라도 걸리면 위임입니다:**
+
+1. **피크 메모리가 스마트폰의 여유를 넘음** — "느리다"가 아니라 "끝나지 않는다"
+2. **스마트폰이 필요한데 10분을 넘김** — 열 스로틀링이 10분을 40분으로 만듭니다
+3. **산출물이 여유 저장 공간보다 큼** — 안 들어가면 안 들어가는 것입니다
+
+**Three triggers — any one of them means dispatch:** ① peak memory above what the phone has free; ② longer than ten minutes while you need the phone; ③ artefacts larger than free storage.
+
+#### 위임 템플릿 / The dispatch template
+
+```
+Goal:    무엇을 빌드하고, 산출물이 어느 디렉터리로 가는가
+Env:     어떤 툴체인, 어떤 버전, 어떤 환경 변수
+Limits:  /work/<job> 아래에만 씁니다; 기존 프로젝트와 전역 캐시는 건드리지 않음
+Accept:  종료 코드 + 산출물 목록(경로, 크기, 해시) + 마지막 로그 100줄을 반환
+Failure: 원본 오류의 처음 200줄을 붙여 넣기; 의존성을 바꾸거나 다운그레이드하지 말 것
+```
+
+사람들이 빠뜨리는 두 줄은 **수용 기준(Accept)**과 **실패(Failure)**입니다. 결과는 구체적입니다: 상대는 "끝냈다"는데 산출물 경로를 못 받았거나; 실패했는데 의존성을 제멋대로 바꿔 두 번째 실행이 생각하는 그 버전이 아닙니다. **위임은 소원이 아니라 수용 기준이 붙은 발주입니다.**
+
+**The two lines people drop are acceptance and failure.** The consequences are concrete: the far side "finished" but you never got the artefact path; or it failed, changed a dependency on its own, and the second run is not the version you think it is. **Dispatch is not a wish — it is a commission with acceptance criteria.**
+
+#### 전체 경로: 원격 빌드 한 번 / The full path: one remote build
+
+```
+C 판단: 여기 메모리가 부족하다, 위임한다
+  ▼  위임 (스레드 하나 + 네 부분 템플릿)
+W 수신 → 스스로 빌드 시작 → 한 번 실패 → 재시도 → 성공
+  ▼  반환: exit 0 · 산출물 /work/job-1203/out.tar · 12.4 MB · sha256:…
+C 파일 엔드포인트로 청크 다운로드 → 크기와 해시 확인 → 지난 산출물과 비교
+  ▼  당신: "설치해서 한번 봐"
+C 산출물을 스마트폰 쪽 테스트 환경으로 밀어 넣기 → 스모크 테스트 → 통과
+  ▼  결론을 메모리로: 이 빌드를 어떻게 만들었고 어느 단계가 우리를 물었는지
+```
+
+**두 가지에 주목하십시오:** 산출물은 **태스크 채널로 가지 않습니다**(그건 지시용) — 파일 엔드포인트나 `rsync`로 갑니다; 그리고 **검증은 스마트폰에 남습니다** — 스마트폰이 실제 사용에 가장 가깝고, 데스크톱은 생산만 합니다.
+
+**Note two things:** artefacts **never travel through the task channel** (that is for instructions) but through the file endpoint or `rsync`; and **verification stays on the phone** — the phone is closest to the real usage, the desktop only produces.
+
+#### 그냥 SSH로 돌리면 안 되는 이유 / Why not just SSH and run it
+
+| 접근 / Approach | 맞는 것 / Fits | 맞지 않는 것 / Does not fit |
+|---|---|---|
+| SSH 직접 / direct SSH | 명령 하나, 출력 한 줄 / one command, one line of output | 다단계 빌드, 재시도, 수백 줄의 로그 / multi-stage builds, retries, hundreds of log lines |
+| 위임 / dispatch | 명확한 목표, 프로세스가 자율 가능 / clear goal, process can be autonomous | 밀리초 단위 왕복, 단계별 확인 / millisecond turnarounds, step-by-step confirmation |
+
+**빌드는 자연히 두 번째 종류입니다.** 실패하고, 재시도하고, 수백 줄과 중간 산출물을 만들며, 그것을 전부 스마트폰의 컨텍스트로 끌어오는 것은 아낀 연산을 컨텍스트를 태우는 것과 맞바꾸는 일입니다.
+
+**Builds are naturally the second kind.** They fail, retry, produce hundreds of lines and intermediate artefacts; pulling all of that back into the phone's context trades saved compute for burned context.
+
+### 채널 4 · MCP 브리지: 능력을 도구로 / Channel 4 · the MCP bridge: capability as tools
+
+#### 이 층이 존재하는 이유 / Why this layer exists
+
+이게 없으면 C가 W의 GPU를 원할 때 맞춤 스크립트 하나, W가 C의 스크린샷을 원할 때 또 하나입니다. **양쪽에 N개씩 능력이 있으면 N×M개의 스크립트**가 됩니다. MCP는 "상대가 무엇을 할 수 있나"를 하나의 도구 목록으로 접습니다: 나열, 호출, 반환 — 의미는 고정입니다.
+
+**Without it, C wanting W's GPU means one bespoke script, and W wanting a screenshot from C means another. With N capabilities on each side you get N×M scripts.** MCP collapses "what the far side can do" into one tool list: list, call, return — fixed semantics.
+
+| 쪽 / Side | 노출하는 것 / What it exposes | 읽기 전용인가 쓰기인가 / Read-only or writable |
+|---|---|---|
+| C(스마트폰) / C (phone) | 스크린샷, 뷰 트리, 탭과 입력, 파일 IO, 셸, 알림, 센서 / screenshots, view tree, taps and input, file IO, shell, notifications, sensors | 캡처와 읽기는 읽기 전용; 탭과 쓰기는 별도 도구 / capture and reads are read-only; taps and writes are separate tools |
+| W(데스크톱) / W (desktop) | 빌드, GPU 추론, 배치 트랜스코딩, 대형 파일 인덱싱, OCR / builds, GPU inference, batch transcoding, large-file indexing, OCR | 산출물은 합의된 디렉터리에 떨어지고 도구는 경로를 반환 / artefacts land in agreed directories, tools return paths |
+
+**공통 규칙: 도구 이름은 로컬 경로를 누설하지 않고, 인자는 합의된 디렉터리 안의 상대 경로만 담습니다.** 상대는 호출자를 깨뜨리지 않고 기계나 디렉터리를 바꿀 수 있습니다.
+
+**Shared rule: tool names never leak local paths, and arguments carry only relative paths inside agreed directories.** The far side can change machines or directories without breaking callers.
+
+#### 바인딩: 터널 인터페이스에만 / Binding: the tunnel interface only
+
+```
+시작 ─▶ MCP_BIND_IFACE에 지정된 인터페이스에서 IPv4 읽기
+           ├─ 찾음 ─▶ 그 주소에 바인딩
+           └─ 못 찾음 ─▶ 127.0.0.1에 바인딩 (이번 라운드는 불가, 그러나 노출은 없음)
+```
+
+세 가지 금지: 절대 `0.0.0.0` 금지(물리 세그먼트와 호스트 위의 모든 것에 노출); 절대 공인 주소 금지(전제가 공인 포트 없음); 절대 "지난번 그 IP" 금지(드리프트 후 낡은 값은 죽은 인터페이스에 묶여, 프로세스는 멀쩡해 보이면서 시작에 실패).
+
+**Three prohibitions:** never `0.0.0.0` (that exposes it to the physical segment and anything on the host); never a public address (the premise is no public ports at all); never "the IP from last time" (after drift, the stale value binds a dead interface and the process fails to start while looking fine).
+
+#### 인증: 같은 token 재사용 / Auth: reuse the same token
+
+| 항목 / Item | 실제 / Practice |
+|---|---|
+| 헤더 / header | `X-Dsh-Mesh-Token: <secret>`, 태스크 채널과 같은 시크릿 / the same secret as the task channel |
+| 소스 / source | 시크릿을 가진 노드만; 익명 모드 없음 / only nodes holding the secret; no anonymous mode |
+| 회전 / rotation | 회전 후 양쪽 keeper 재시작; 옛 연결은 죽음 / after rotation, restart both keepers; old connections die |
+| 감사 / audit | 호출마다: 소스, 도구, 소요 시간, 결과 코드 / per call: source, tool, duration, result code |
+
+**MCP에 별도 자격 증명을 쓰지 않는 이유.** 두 번째 자격 증명은 동기화가 어긋날 두 번째 대상입니다; 태스크 채널과 브리지는 항상 같은 가상 서브넷 안에서만 호출되므로 **시크릿 하나 + 망 하나**가 이미 최소 노출면입니다.
+
+**Why not a separate credential for MCP.** A second credential is a second thing to fall out of sync; the task channel and the bridge are only ever called from inside the same virtual subnet, so **one secret plus one network** is already the minimal surface.
+
+#### 인스턴스 하나, 잠금 하나 / One instance, one lock
+
+브리지는 단일 인스턴스입니다. 한 포트를 두고 경쟁하는 두 프로세스는, 진 쪽이 "시작됨"처럼 보이면서 아무것도 바인딩하지 않은 상태로 남을 수 있고, 호출자는 없는 서비스와 대화하게 됩니다. 그래서 파일 잠금입니다: 시작 시 `flock`, 실패하면 "이미 인스턴스가 실행 중"으로 종료; 잠금은 프로세스와 함께 살고 죽습니다; **실행 중에 잠금 파일을 지우지 마십시오** — 지우면 두 번째 인스턴스가 포트를 잡습니다.
+
+**The bridge is single-instance.** Two processes racing for one port can leave the loser looking "started" while bound to nothing, and callers then talk to a service that does not exist. Hence a file lock: `flock` on start, exit with "an instance is already running" if it fails; the lock lives and dies with the process; **do not delete the lock file while running** — deleting it lets a second instance grab the port.
+
+#### 큰 페이로드: 파일 엔드포인트 / Large payloads: the file endpoint
+
+JSON-RPC 안의 Base64는 틀렸습니다: 3분의 1이 더 늘고, 단일 메시지 한도에 잘립니다. 그래서 도구는 **경로와 요약을 반환**하고 산출물은 HTTP로 갑니다:
+
+```
+GET /file?name=<상대 경로>
+  ├─ 경로는 화이트리스트 디렉터리 안에 머물러야 함; 절대 경로 없음, `..` 없음
+  ├─ 읽기 전용; 기존 파일을 절대 덮어쓰지 않음
+  └─ 한도를 넘는 요청은 실제 크기와 함께 거부
+```
+
+**한 줄로: 지시는 JSON으로, 산출물은 엔드포인트로, 절대 섞지 않습니다.**
+
+**In one line: instructions over JSON, artefacts over the endpoint, never mixed.**
+
+#### 실패 의미론 / Failure semantics
+
+브리지는 **조용히 타협하지 않습니다**: 상대에 닿지 않으면 로컬에서 몰래 더 나쁜 일을 하는 대신 "닿지 않음"을 보고합니다. 이유는 실용적입니다 — **타협한 결과도 여전히 맞아 보입니다**, 그리고 누가 알아챌 때에는 이미 메모리와 결론에 들어가 있습니다; 그것을 청소하는 비용이 명시적 실패 한 번보다 훨씬 큽니다.
+
+**The bridge never degrades silently**: if the far side is unreachable, it reports "unreachable" instead of quietly doing a worse job locally. The reason is practical — **a degraded result still looks correct**, and by the time anyone notices it is already in memory and in the conclusions; cleaning that up costs far more than one explicit failure.
+
+### 서로를 밖에서 고치기 / Repairing each other from the outside
+
+두 상주 인스턴스의 가장 실용적인 이득은 연산이 아니라 **중복성**입니다: 한쪽 agent가 뜨지 않을 때 다른 쪽이 밖에서 문을 열 수 있습니다. 전제는 셋 — 들어갈 길(SSH), 서비스를 어떻게 띄우는지 아는 사람(자동 기동 목록), 무엇을 바꿨는지의 기록(태스크 로그).
+
+**The most practical benefit of two resident instances is not compute but redundancy**: when one side's agent will not start, the other can open the door from outside. Three preconditions — a way in (SSH), someone who knows how to start services (the boot list), and a record of what was changed (the task log).
+
+| 고장 / Fault | 고치는 쪽 / Fixed from | 방법 / How | 한계 / Limit |
+|---|---|---|---|
+| chroot가 뜨지 않음, 의존성 깨짐 / chroot will not start, broken deps | W → C | 로그인해 부팅 로그를 읽고, 의존성을 복구하고, 서비스를 띄움 / log in, read the boot log, restore deps, start services | Android 파티션은 절대 건드리지 않음 / never touch Android partitions |
+| 게이트웨이 죽음 / gateway dead | W → C | 프로세스, 포트, 업스트림 확인 후 재시작 / check process, port, upstreams; restart | C 쪽 자동 기동 목록이 필요 / needs the boot list on C |
+| 포워드 죽음, 패널 접근 불가 / forwards dead, panel unreachable | 어느 쪽이든 / either side | keeper를 죽이고, 잠금을 지우고, 재시작; 읽기 전용 확인 먼저 / kill keeper, clear lock, restart; read-only checks first | 살아 있는 잠금은 지우지 말 것 / do not delete a live lock |
+| WSL 절전, 노드 사라짐 / WSL suspended, node gone | C → W | 위임이나 SSH로 깨우고, 유닛 확인 / wake by dispatch or SSH; check units | Windows 호스트가 협조해야 함 / the Windows host must cooperate |
+| 빌드 의존성 깨짐 / broken build deps | C → W | MCP나 태스크 채널로 복구 스크립트 실행 / run a repair script over MCP or the task channel | Windows 호스트는 절대 건드리지 않음 / never touch the Windows host |
+| token 만료, 시계 드리프트 / expired token, clock drift | 어느 쪽이든 / either side | 시계 동기화, 회전, 양쪽 keeper 재시작 / sync clocks, rotate, restart both keepers | 회전 시각을 기록 / record the rotation time |
+
+**복구의 네 규칙:**
+
+1. **읽기 전용 진단 먼저.** 세 개의 명령으로 무엇이 잘못됐는지 알 수 있다면, 재부팅부터 시작하지 마십시오.
+2. **런타임을 고치고, 상대의 데이터는 절대 건드리지 않습니다.** 의존성 복구는 괜찮고, 프로젝트 삭제는 아닙니다.
+3. **모든 복구는 기록을 남깁니다**: 누가, 어느 파일, 어느 검증 명령, 무슨 결과.
+4. **복구 스크립트도 같은 암호화 채널로 다닙니다.** 제3자 점프 호스트도, 잠깐 연 공인 포트도 없습니다 — **경계는 불이 났을 때 가장 깨지기 쉬우므로 미리 고정해야 합니다.**
+
+**Four rules for repair:** ① read-only diagnosis first; ② fix the runtime, never the other side's data; ③ every repair leaves a record; ④ repair scripts travel the same encrypted channel.
+
+**실제 방향 감각:** 스마트폰이 고장 나면 데스크톱이 대기 콘솔이고, 데스크톱이 고장 나면 스마트폰이 그렇습니다. 둘이 동시에 고장 나는 일은 어느 한쪽보다 훨씬 드물고, 원인도 거의 겹치지 않습니다 — 하나는 Android 업데이트, 다른 하나는 Windows 절전입니다. **그래서 상주 인스턴스 두 대가 상주 하나 + 관리 대상 기기 더미보다 낫습니다.**
+
+**A real sense of direction:** when the phone breaks, the desktop is the standby console; when the desktop breaks, the phone is. **That is why two resident instances beat one resident plus a pile of managed devices.**
+
+### 기기 간 도구 호출 하나, 처음부터 끝까지 / One cross-machine tool call, end to end
+
+```
+당신(스마트폰): "이 이미지 배치를 데스크톱 GPU로 돌려줘"
+  ▼
+C의 agent: 로컬이 부적합하다고 판단 → W의 도구를 고름
+  ▼
+C ── tools/call(gpu_batch, {dir: "inbox/2026-12", out: "out/1203"}) ──▶ W:<mcp-port>
+  ▼
+W: token과 경로 검증 → 자기 프로세스에서 GPU 실행 → 산출물 기록
+  ▼
+W ── {count, out_dir, summary} 반환 ──▶ C
+  ▼
+C ── GET /file?name=out/1203/summary.json ──▶ W        (청크 다운로드)
+  ▼
+C: 결과를 메모리에 기록 → "완료, 중복 그룹 37개"
+  ▼
+W: 프로세스 종료, VRAM 반환 (필요할 때 시작하고, 끝나면 해제)
+```
+
+**마지막 단계에 주목하십시오.** 도구 호출은 상주 서비스가 아닙니다: GPU는 이 호출 동안만 잡히고 종료 시 반환됩니다. **능력은 상주하고, 점유는 상주하지 않습니다.** 둘을 혼동하면 잊힌 프로세스 하나가 데스크톱에 무기한 진을 칩니다.
+
+**Note the last step.** A tool call is not a resident service: the GPU is held for this call only and released on exit. **The capability is resident; the occupancy is not.** Confusing the two lets one forgotten process camp on the desktop indefinitely.
+
+### 하나의 암호화 망 위의 다섯 가지 용법 / Five uses of one encrypted overlay
+
+따로 풀어 쓸 가치가 있습니다. 이 층이 다섯 가지를 동시에 나르는데, 사람들은 다섯 개의 스택이 필요하다고 생각하기 때문입니다. **실제로는 한 링크의 다섯 가지 용법입니다:**
+
+**Worth spelling out separately, because this layer carries five things at once and people assume five separate stacks. It is really five uses of one link:**
+
+| # | 용법 / Use | 프로토콜과 형태 / Protocol and shape | 채널 / Channel | 인증 / Auth | 대표 사례 / Typical case |
+|---|---|---|---|---|---|
+| 1 | **token 호출과 데이터 전송** / **token calls and data transfer** | HTTP JSON + 청크 다운로드 / HTTP JSON plus chunked download | 태스크 채널, 파일 엔드포인트 / task channel, file endpoint | `X-Dsh-Mesh-Token` | 위임, 결과, GB급 산출물 / dispatch, results, GB-scale artefacts |
+| 2 | **게이트웨이 연동** / **gateway interlink** | OpenAI 호환 `/v1` / OpenAI-compatible `/v1` | 게이트웨이 포트 / gateway port | 호출자마다 API key 하나 / one API key per caller | 데스크톱이 스마트폰의 할당량을; 스마트폰이 데스크톱의 로컬 모델을 / desktop uses the phone's quota; phone uses the desktop's local model |
+| 3 | **MCP 상호 호출** / **MCP mutual calls** | JSON-RPC `tools/list` · `tools/call` | MCP 포트 / MCP port | 같은 token / the same token | GPU, 빌드, 캡처, 뷰 트리 / GPU, builds, capture, view tree |
+| 4 | **양방향 SSH** / **SSH both ways** | SSH와 포워딩 / SSH and forwards | `:<ssh-port>` | 방향마다 키 하나 / one key per direction | 문제 해결, 일회성 명령, 콘솔 포워딩 / troubleshooting, one-off commands, console forwarding |
+| 5 | **상호 복구** / **mutual repair** | 1과 4의 혼합 / a mix of 1 and 4 | SSH와 태스크 채널 / SSH and the task channel | 키 + token / keys plus token | 한쪽이 죽으면 다른 쪽이 고침 / one side down, the other fixes it |
+
+#### 암호화와 관통이 각각 덮는 것 / What encryption and traversal each cover
+
+| 계층 / Layer | 해결하는 것 / Solves | 해결하지 않는 것 / Does not solve |
+|---|---|---|
+| **오버레이 / overlay** | NAT 관통(홀 펀칭, 실패 시 릴레이), 노드 간 링크 암호화, 고정 가상 주소 / NAT traversal (hole punching, relay on failure), link encryption between nodes, fixed virtual addresses | 누가 그 포트를 부를 수 있는가 — 그건 애플리케이션 계층 / who may call a port — that is the application layer |
+| **애플리케이션 / application** | token, 키, 소스 제한, 터널 인터페이스에만 바인딩 / tokens, keys, source restriction, binding the tunnel interface only | 링크 수준 도청 — 그건 네트워크 계층 / link-level interception — that is the network layer |
+
+**기억할 두 문장: 암호화는 인가가 아니고, 홀 펀칭은 공인 포트가 아닙니다.** 오버레이는 도달성을 풀고; token과 키가 권한을 정하고; 바인딩이 노출면을 정합니다(터널 인터페이스만 — 절대 `0.0.0.0`, 절대 공인 쪽).
+
+**Two sentences worth keeping: encryption is not authorisation, and hole punching is not a public port.** The overlay solves reachability; token and keys decide permission; binding decides exposure (tunnel interface only — never `0.0.0.0`, never the public side).
+
+#### 왜 포트 포워딩이 아닌가 / Why not port forwarding
+
+| 접근 / Approach | 노출 / Exposure | 실패 방식 / Failure mode |
+|---|---|---|
+| 공인 IP + 포트 포워딩 / public IP plus port forwarding | 인터넷 전체가 시도 가능; 스캐너가 매일 시도 / the whole internet can try; scanners try daily | 약한 자격 증명 하나가 침해 / one weak credential is a breach |
+| 제3자 터널 서비스 / third-party tunnel service | 트래픽이 남의 상자를 지남 / traffic crosses someone else's box | 벤더가 종료하거나, 조이거나, 차단됨 / the vendor shuts down, throttles, or gets blocked |
+| 오버레이 + 앱 계층 인증 / overlay plus app-layer auth | 키를 가진 노드만 도달 / only nodes with keys can reach | 노드가 끊겨도 재연결하고 재개 / a node drops, reconnects, resumes |
+
+**세 번째 줄은 더 안전한 포트 포워딩이 아니라 전제를 바꾸는 것입니다: 망 경계를 더는 신뢰하지 않습니다.** 모든 연결이 인증을 지나고, 모든 서비스가 마땅한 것만 바인딩하며, 망 전체를 한 번에 끌 수 있습니다 — 포트 포워딩은 어느 것도 허용하지 않습니다.
+
+**The third row is not a safer port forward; it changes the premise: the network boundary is no longer assumed trustworthy.**
+
+#### 한 줄로 / In one line
+
+**관통은 길을 찾고, 암호화는 길을 가리고, token과 키는 문에서 암호를 확인하며, 바인딩은 문이 어느 벽에 있는지를 정합니다.** 네 가지 일, 네 명의 주인; 하나를 빼면 연동이 더는 서지 않습니다.
+
+**Traversal finds the way, encryption hides the road, tokens and keys check the password at the door, and binding decides which wall the door is on.** Four jobs, four owners; drop one and the interlink no longer holds.
+
+### 단선, 재부팅, 주소 드리프트 / Disconnects, reboots, address drift
+
+| 고장 / Fault | 증상 / Symptom | 복구 / Recovery | 검증 / Verify |
+|---|---|---|---|
+| 오버레이 다운 / overlay down | 가상 주소에 닿지 않음 / virtual address unreachable | keeper가 재연결, 백오프 5초–5분 / keeper reconnects, backoff 5 s to 5 min | `ping <virtual-ip>`, 다음에 노드 목록 / then the node list |
+| 터널 다운 / tunnel down | 로컬 포워드 포트 죽음 / local forward port dead | keeper가 재연결; 키는 그대로 / keeper reconnects; keys untouched | 로컬 `curl`이 상대 페이지 반환 / local `curl` returns the far page |
+| 브리지 종료 / bridge exited | `tools/call`이 연결 거부 / `tools/call` gets connection refused | 슈퍼바이저가 재시작; flock이 중복 방지 / supervisor restarts it; flock prevents doubles | 포트가 `0.0.0.0`이 아니라 터널 주소에 바인딩됨 / port bound to the tunnel address, not `0.0.0.0` |
+| 상대 재부팅 / far side reboots | 한동안 전면 중단 / total outage for a while | 자동 기동 목록이 서비스를 올림; 호출자는 재시도 / boot list brings services up; callers retry | 스레드 유지, 옛 결과 조회 가능 / thread intact, old results fetchable |
+| 주소 드리프트 / address drift | 프로세스는 떠 있으나 잘못 바인딩 / process up, bound wrong | 시작 시 인터페이스 주소를 읽고, 없으면 루프백 / read the interface address at start, fall back to loopback | `ss -lntp`가 바인딩된 주소를 보여줌 / `ss -lntp` shows the bound address |
+
+**부팅 순서는 중요하지 않습니다.** 어느 쪽이 먼저든: 먼저 뜬 쪽이 기다리고, 다른 쪽이 뜨면 도달 가능해집니다. **순서 독립성은 강한 요구 사항입니다** — "이쪽을 먼저 띄워야 한다"가 필요한 것은 인프라가 아닙니다.
+
+**Boot order does not matter.** Either side first: the early one waits, and once the other is up it becomes reachable. **Order independence is a hard requirement** — anything that needs "start this one first" is not infrastructure.
+
+### 포트 맵과 자체 점검 / Port map and self-check
+
+```sh
+# 1. 오버레이: 노드가 있고 주소가 맞는가
+easytier-cli node | grep -E '<c-name>|<w-name>'
+
+# 2. 노출면: MCP와 태스크 포트가 터널 주소에만 나타나는가
+ss -lntp | grep -E ':(<mcp-port>|<mesh-port>)'
+#    기대: 10.<a>.<b>.<c>:<mcp-port> ...  0.0.0.0 이나 *:<mcp-port> 아님
+
+# 3. 인증: token 없이는 거부되어야 함
+curl -s -o /dev/null -w '%{http_code}\n' http://10.<a>.<b>.<w>:<mcp-port>/tools/list
+#    기대: 401
+
+# 4. 도구 목록: token이 있으면 나열됨
+curl -s -H "X-Dsh-Mesh-Token: <secret>" http://10.<a>.<b>.<w>:<mcp-port>/tools/list | head
+
+# 5. 단일 인스턴스: 잠금을 쥔 프로세스가 정확히 하나
+ls -l /run/<bridge>.lock && ps -o pid,args -p "$(cat /run/<bridge>.lock)"
+#    잠금 파일에 pid가 없으면 fuser나 ss -lntp로 점유자를 찾습니다
+```
+
+**엔드포인트 경로는 구현에 따라 다릅니다** — 위의 `/tools/list`는 예시이며, 실제로 노출하는 경로로 바꾸십시오. 판정 기준은 "token 없이 401, 있으면 200"이고 경로 이름이 아닙니다.
+
+**Endpoint paths depend on your implementation** — `/tools/list` above is illustrative; use the path you actually expose. The criterion is "401 without a token, 200 with one", not the path name.
+
+**점검 목록의 요점은 실행 자체가 아니라, 다음에 뭔가 깨졌을 때 증거를 갖는 것입니다.** 이 다섯 줄이 모든 계층을 덮고, 어느 것이 실패하든 고장을 국소화합니다.
+
+**The point of the checklist is not the run itself but having evidence next time something breaks.** These five lines cover every layer; whichever fails localises the fault.
+
+### 경계와 규율 / Boundaries and discipline
+
+| 항목 / Item | 기본값 / Default | 비고 / Note |
+|---|---|---|
+| 내 기기만 / own devices only | 강제 / hard | 이 망에는 당신의 스마트폰, 데스크톱, 서버만 있음 / this mesh holds only your phone, desktop and server |
+| 익명 호출 / anonymous calls | 없음 / none | 두 채널이 token 하나를 공유; 인증 없는 스위치는 없음 / both channels share one token; there is no no-auth switch |
+| 쓰기 도구 / writable tools | 이름을 명시 / explicit names | 읽기와 캡처는 별도 도구; 쓰기는 호출 전에 보임 / reads and captures are separate tools; a write is visible before it is called |
+| 큰 페이로드 / large payloads | 파일 엔드포인트 / file endpoint | 화이트리스트 디렉터리만, 절대 경로 없음, `..` 없음 / whitelisted directories only, no absolute paths, no `..` |
+| 결과가 큰 동작 / consequential actions | 사람에게 남김 / left to the human | 데이터 삭제, 시스템 설정 편집, 운영 서비스 조작은 지시에 "멈추고 물어보라"를 담아야 함 / deleting data, editing system config, touching production services must carry "stop and ask" in the instruction |
+
+**세 가지 강규칙:** 능력은 공유하되 권한은 아니다; 깨진 채널은 즉흥적으로 때우지 말고 크게 실패해야 한다; 그리고 브리지는 공인 인터넷에 절대 닿지 않고, `0.0.0.0`에 절대 바인딩하지 않으며, 인증 없이 절대 돌지 않는다 — 예외 없음, "잠깐만 열기"라는 구멍도 없음.
+
+**Three hard rules:** capability is shared, authority is not; any broken channel must fail loudly rather than improvise; and the bridge never touches the public internet, never binds `0.0.0.0`, and never runs without auth — no exceptions, no "temporarily open" loophole.
+
+### 앞뒤 절과의 관계 / How it fits
+
+- **앞앞 절(원격 제어)**: 사람이 기기에 닿습니다 — 망 + SSH. 이 절은 그것을 양방향으로 넓힙니다.
+- **앞 절(다중 기기 협업)**: 작업을 어떻게 넘기는가. 이 절은 능력을 직접 부르는 방법을 더합니다.
+- **이 절**: 채널별 재연결, 바인딩, 인증, 실패 의미론 — "연결된다"를 "믿을 만하다"로 바꿉니다.
+- **다음 절(호스트 공존)**: 다시 단일 기기로 돌아와, 이 모든 것이 일상용 폰과 어떻게 공존하는지.
+
+- **Two sections back (remote control)**: a human reaches devices — network plus SSH. This section extends it to both directions.
+- **Previous section (multi-device cooperation)**: how a task is handed over. This section adds how a capability is called directly.
+- **This section**: per-channel reconnect, binding, auth and failure semantics — turning "it connects" into "it is dependable".
+- **Next section (host coexistence)**: back to one machine, on how all of this coexists with a daily phone without fighting it.
+
+링크를 한 번 세우면 네 가지가 옵니다: **안정된 주소, 사람이 들어가는 뒷문, 태스크 채널, 도구 브리지.** 데모와 인프라의 차이는 정확히 위의 네 열 — 바인딩, 인증, 단일 인스턴스, 실패 의미론입니다.
+
+**Set the link up once and you get four things: stable addresses, a human back door, a task channel, and a tool bridge.** The difference between a demo and infrastructure is exactly the four columns above — binding, auth, single instance, and failure semantics.
 
 ## 호스트 공존 설계 / Host coexistence design
 
@@ -1127,6 +1626,7 @@ WSL에는 systemd가 있어 서비스 자동기동은 일반 systemd unit으로 
 
 - **공존 조정 전에는** 일부 금융 앱이 정상적으로 시작되지 않을 수 있습니다. §4의 세 가지 결정은 바로 이를 해결하기 위한 것이고, 끝나면 평소대로 쓸 수 있습니다. 다만 결과는 모델·OS 버전·앱 버전에 따라 다르므로 **직접 검증하세요**. 검증하지 않은 기기에서 일상 주 사용을 바로 대체하지 마세요 / **Before coexistence tuning**, some finance apps may refuse to start. Once §4 is done they work normally — but results vary by model, OS version and app version. **Verify yourself.**
 - 유지보수는 본인 몫입니다. 커널 호환성, 의존성 관리, 메모리 회수 전부 / Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
+- 두 번째 상주 인스턴스는 두 번째 업그레이드 경로, 키 세트, token 로테이션을 뜻합니다. 기기 간 링크는 고장 지점이 늘어나므로 자체 점검과 기록은 선택이 아닙니다 / A second resident instance means a second upgrade path, key set and token rotation; the cross-machine link adds failure surface, so self-checks and logs are not optional
 - 사례가 드물어 StackOverflow에 답이 없습니다. 전부 직접 파고들어야 합니다 / Rarity means no StackOverflow answers — you debug everything yourself
 - **벽돌이 될 수 있는 기기입니다.** 주 사용 기기에서는 시도하지 말고, 예비 기기에서 복구 절차를 한 번 직접 밟아 두세요 / **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
 
@@ -1996,7 +2496,11 @@ holder가 없는데 3080이 대기 중이라면, 당신의 chroot는 아직 어�
 
 **Q: 왜 PC를 쓰지 않는가? / Why not a PC?**
 
-형태의 자유: 연산이 모자라면 편성하고, 화면이 작으면 원격한다. 주머니 속 호스트는 책상 위 호스트보다 더 자주 함께 있습니다.
+이분법이 아닙니다. 스마트폰은 "현장에 있음·판단·확인"을 맡고, **무거운 작업은 데스크톱으로 넘깁니다** — 빌드, 컴파일, GPU 추론, 배치 처리 — 산출물은 스마트폰으로 돌아와 검증합니다. 두 상주 인스턴스가 서로의 도구를 호출하는 이야기는 「분산 에이전트 연동」 절에 있습니다.
+
+**Q: 두 기기 사이에는 무엇을 놓아야 하나? / What has to be strung between two machines?**
+
+암호화 오버레이와 네 채널입니다: 태스크 채널(전달과 반환), MCP 도구 브리지(능력 상호 호출), SSH(사람이 들어가는 뒷문·콘솔 상호 포워딩), 포트 포워딩. 여기에 두 가지 규율: 터널 인터페이스에만 바인딩하고, 자기 기기만 연결합니다.
 
 **Q: 양산 'AI 스마트폰'과의 차이는? / How is this different from commercial "AI phones"?**
 

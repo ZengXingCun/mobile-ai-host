@@ -7,7 +7,7 @@
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Русский](README.ru.md)
 
-本仓库记录这套自建形态的架构与判据——纯文档，不含任何可执行工具。
+本仓库记录这套自建形态的架构与判据——**两个核心**：一台手机把自己变成完整的 AI 主机；以及**多台常驻实例之间的分布式 agent 互联**（远程算力、网关互联、MCP 与互相修复）。纯文档，不含任何可执行工具。
 
 ---
 
@@ -33,27 +33,28 @@
 | 7 | [远程控制：手机就是随身的运维终端](#远程控制手机就是随身的运维终端--remote-control-the-phone-as-a-pocket-ops-terminal) | 把自己散落的设备拉进一张网 |
 | 8 | [和桌面端 agent 协同](#和桌面端-agent-协同躺床上蹬模型--cooperating-with-a-desktop-agent) | 躺床上蹬模型 |
 | 9 | [多设备 harness 协同：互相派活](#多设备-harness-协同互相派活--multi-device-harness-cooperation-dispatching-work-to-each-other) | 不在同一局域网也能派活 |
+| 10 | [分布式 agent 互联：远程算力、四条通道与 MCP 工具桥](#分布式-agent-互联远程算力四条通道与-mcp-工具桥--distributed-agent-interlink-remote-compute-four-channels-and-an-mcp-bridge) | 两台常驻实例的双向互联、四条通道与工具桥 |
 
 ### 三 · 怎么搭与代价 / How to build it
 
 | # | 章节 / Section | 一句话 / In one line |
 |---|---|---|
-| 10 | [宿主共存设计](#宿主共存设计--host-coexistence-design) | 让它能当主力机 |
-| 11 | [功耗实测](#功耗实测--measured-power-profile) | 几种场景的电流 |
-| 12 | [代价](#代价--the-costs-honest) | 诚实的那一面 |
-| 13 | [组装流程](#组装流程--build-walkthrough) | 八步骨架 |
-| 14 | [完整部署流程](#完整部署流程--full-deployment-walkthrough) | 带验证命令的零到一 |
-| 15 | [组装流程细化](#组装流程细化--build-notes) | 每步会卡在哪 |
+| 11 | [宿主共存设计](#宿主共存设计--host-coexistence-design) | 让它能当主力机 |
+| 12 | [功耗实测](#功耗实测--measured-power-profile) | 几种场景的电流 |
+| 13 | [代价](#代价--the-costs-honest) | 诚实的那一面 |
+| 14 | [组装流程](#组装流程--build-walkthrough) | 八步骨架 |
+| 15 | [完整部署流程](#完整部署流程--full-deployment-walkthrough) | 带验证命令的零到一 |
+| 16 | [组装流程细化](#组装流程细化--build-notes) | 每步会卡在哪 |
 
 ### 四 · 参考 / Reference
 
 | # | 章节 / Section | 一句话 / In one line |
 |---|---|---|
-| 16 | [FAQ](#faq) | 三个常见问题 |
-| 17 | [实测证据](#实测证据--live-evidence) | 本机实时读数 |
-| 18 | [一段实测视频](#一段实测视频--a-recorded-run) | 动的证据：检测环境 + 虚拟屏跑 App |
-| 19 | [关于链接与分享](#关于链接与分享--on-links-and-sharing) | 为什么链接给得克制 |
-| 20 | [交流](#交流--contact) | Issues 优先 |
+| 17 | [FAQ](#faq) | 四个常见问题 |
+| 18 | [实测证据](#实测证据--live-evidence) | 本机实时读数 |
+| 19 | [一段实测视频](#一段实测视频--a-recorded-run) | 动的证据：检测环境 + 虚拟屏跑 App |
+| 20 | [关于链接与分享](#关于链接与分享--on-links-and-sharing) | 为什么链接给得克制 |
+| 21 | [交流](#交流--contact) | Issues 优先 |
 
 ---
 
@@ -134,7 +135,32 @@
 
 > **图里的 `:<gw-a>` `:<gw-b>` `10.<a>.<b>` 是占位符。** 端口和网段都由你在配置里自己定，写什么都可以，只要两端一致。本文一律打码——真实端口和网段是环境指纹，写出来既没有参考价值，又可能被拿去比对。
 
-### 两张图连起来看 / Joining the two
+### 图三 · 两台常驻实例的四条通道 / Diagram 3 · four channels between two resident instances
+
+```
+C · 手机（常驻，随身）
+├─ 工具  本机操作 · 虚拟屏 · 截图
+├─ 模型  网关 :<gw-a> :<gw-b>
+└─ 记忆  运行时 / 文档 / 长期库
+        │
+        │  ① 覆盖网络（加密 · 穿透 · 固定地址）
+        │  ② SSH + 端口转发（人进得去，控制台互投）
+        │  ③ 任务通道（token 头 · 线程复用 · 结果回传）
+        │  ④ MCP 工具桥（能力变 tools · 大文件走文件端点）
+        │
+        │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+        │
+W · 桌面（常驻，算力）
+├─ 工具  编译 · GPU · 大文件 · 转码
+├─ 模型  本地模型（可选）
+└─ 记忆  三层（与 C 各自独立）
+```
+
+**这张图回答「两台机器之间到底有什么」。** **C = 手机侧常驻实例，W = 桌面侧常驻实例**；①②③④ 是同一条链路上的四层能力，不是四套并列方案——细节在「分布式 agent 互联」一章展开。
+
+**图里 W 侧的「本地模型（可选）」表示桌面自己也能跑一个模型服务（是否带端口记号取决于你怎么配）；C 侧的两个网关沿用前文记号。** 两侧都可能有网关，这正是「谁的额度合适就用谁」的意思。
+
+### 三张图连起来看 / Joining the three
 
 | 想要 / You want | 看哪张 / Which diagram | 涉及组件 / Components |
 |---|---|---|
@@ -142,11 +168,13 @@
 | 手机调别的机器（运维、下发任务） | 图二，往外出 | EasyTier + SSH / agent 协议 |
 | 别的机器用手机的模型额度 | 图二，往里进 | EasyTier + 网关 :<gw-a> / :<gw-b> |
 | 手机 + 桌面一起跑一个长任务 | 两张都要 | 图一提供判断与确认，图二提供算力 |
+| 两台常驻实例互相调用工具（互联与 MCP） | 图三 | 覆盖网络 + SSH + 任务通道 + MCP 桥 |
 
 | **Phone works alone** (order food, run scripts) | Diagram 1 | virtual display + DSH + perception |
 | **Phone drives another machine** (ops, dispatch) | Diagram 2, outbound | EasyTier + SSH / agent protocol |
 | **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :<gw-a> / :<gw-b> |
 | **Phone and desktop on one long job** | both | Diagram 1 for judgment, Diagram 2 for compute |
+| **Two resident instances calling each other's tools** | Diagram 3 | overlay + SSH + task channel + MCP bridge |
 
 ### 分层职责 / Layer responsibilities
 
@@ -212,6 +240,10 @@
 - **A virtual display as a debug sandbox**: hooks, traffic capture and analysis run on the secondary screen while the main one stays yours; a crash does not disturb what you were doing
 - **多设备 harness 互派任务**：几台机器各自跑 agent，任务直接派过去、结果派回来——**不在同一局域网也能协同**
 - **Multi-device harness dispatch**: several machines each run an agent; a job is handed over and the result comes back — **without requiring the same LAN**
+- **远程算力**：手机跑不动的编译与构建派给桌面，产物拉回手机验证——手机管判断，桌面管出力
+- **Remote compute**: builds the phone cannot hold go to the desktop, and the artefacts come back for verification — the phone judges, the desktop produces
+- **分布式 agent 互联与 MCP**：两台常驻实例互相调用工具（GPU、编译、截图），链路断了自己回来
+- **Distributed agent interlink and MCP**: two resident instances call each other's tools (GPU, builds, captures); a broken link comes back by itself
 
 ## 虚拟屏：你刷视频，它在副屏点外卖 / The virtual display: you watch videos, it orders food
 
@@ -416,6 +448,8 @@ am force-stop <pkg>        # 立刻收回
 ## 虚拟屏当调试沙箱：hook 与抓包，主屏照常 / The virtual display as a debug sandbox
 
 点外卖只是入门示例。这套形态真正的用处在于：**把「调试一个 App」和「用手机」这两件事彻底分开**。
+
+**边界先写清：本章所有操作只在自己拥有、或已明确获授权的设备与应用上进行——自己的构建、自己的账号。**
 
 ### 为什么必须用虚拟屏 / Why the virtual display is the right place
 
@@ -806,6 +840,74 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **没有一个中心。** 谁在线就用谁，谁的账号额度更合适就用谁——这是覆盖网络 + 多个网关组合出来的弹性，不是某台机器算力更强。
 
+### 网关放哪儿：路由器还是手机 / Where the gateway lives: router or phone
+
+前文说「哪个节点在线，谁的网关就能被用」。那**第一台网关**该落在哪？两个候选都成立——路由器和手机，通常是家里仅有的两台 24 小时开机的设备。选择不靠偏好，靠四个约束。
+
+The previous section said "whichever node is online, its gateway is usable". So where should the **first gateway** live? Both candidates work — the router and the phone are usually the only two boxes in a home that stay on around the clock. The choice is not taste; it is four constraints.
+
+#### 四条判据 / Four constraints
+
+| # | 判据 / Constraint | 路由器 / Router | 手机 / Phone |
+|---|---|---|---|
+| 1 | **常开与供电 / uptime and power** | 全年不断电，整机 5–15 W；always on, 5–15 W for the whole box | 常年插电或大电池撑着，待机毫瓦级；always charging or carried by a big battery, milliwatts at idle |
+| 2 | **内存与算力余量 / headroom** | 老机型 128–256 MB、单核 MIPS/ARM，装不下 Node 运行时；近几年 ARM64 + 512 MB 以上可跑容器；older units: 128–256 MB, single-core MIPS/ARM — no room for a Node runtime; recent units with ARM64 and 512 MB+ run containers | 8–16 GB，日常占用后还剩几个 GB；8–16 GB, several GB free after daily use |
+| 3 | **可维护性 / maintainability** | 运行时与依赖受固件限制，Node/Python 常年落后；runtime and dependencies capped by vendor firmware, Node/Python years behind | chroot 里 apt/npm 完整，想装什么装什么；full apt/npm inside the chroot |
+| 4 | **断电恢复 / power-loss recovery** | 来电后自启，但要自己配；self-starts on power return, if you configure it | 重启或升级后由自启清单拉起，慢几十秒；brought up by the boot list, tens of seconds slower |
+
+#### 本方案为什么放在手机 / Why this setup hosts it on the phone
+
+诚实说：**不是因为手机更适合当网关，而是因为这台路由器太老。** 它剩下的内存连一个几十 MB 的常驻进程都容不下——拉起即被回收，或者干脆没有能跑起来的运行时。放手机是**受硬件约束的选择**，不是形态优势。
+
+To be honest: **not because a phone makes a better gateway, but because this router is too old.** Its remaining memory cannot hold a resident process of a few tens of MB — it gets reclaimed on start, or there is no runtime that runs at all. Hosting on the phone is a **choice forced by hardware**, not a virtue of the form factor.
+
+手机侧的实际开销（本机实测）：
+
+| 项 / Item | 读数 / Reading |
+|---|---|
+| 网关进程常驻内存 / gateway RSS | 几十 MB 量级 / tens of MB |
+| 空转 CPU / idle CPU | < 1%，请求到来才唤醒 / < 1%, wakes per request |
+| 整机待机 / whole-device idle | 毫瓦级（见「功耗实测」）/ milliwatts (see the power section) |
+| 电池的角色 / role of the battery | 相当于内置 UPS：短时断电不断服 / a built-in UPS: short outages do not drop the service |
+
+代价同样要写清：
+
+| 代价 / Cost | 说明 / Note |
+|---|---|
+| 维护窗口即中断 / downtime while maintaining | 手机重启、系统升级、chroot 更新期间网关不可用，调用方要能重试；reboots and upgrades take it offline — callers must retry |
+| 电池长期浮充 / battery at full charge | 长期插电加速老化，日常主力机要有散热与充电策略；permanent charging ages the cell; plan cooling and charging policy |
+| 维护面耦合 / coupled maintenance | 网关与手机系统共用一套升级节奏，出问题一起出；one upgrade cadence, they break together |
+| 高并发发热 / heat under load | 持续多路并发时明显升温，需要限制并发与日志量；sustained concurrency warms it up — cap concurrency and log volume |
+
+#### 什么时候该搬到路由器 / When to move it to the router
+
+- 家里设备变多，网关从「一台机器的附属」变成「全家共用的一本账」/ more devices at home: the gateway turns from an accessory of one machine into a shared account for the household
+- 手机要长时间离线（出差、进抽屉、换机）/ the phone will be offline for long stretches
+- 换到近几年的路由或软路由：ARM64、512 MB–2 GB 内存、能跑容器或原生二进制 / a recent router or soft-router: ARM64, 512 MB–2 GB, runs containers or native binaries
+
+**搬迁清单（客户端零改动）：**
+
+1. 新宿主沿用**同一虚拟地址与同一端口**——这是客户端不用改配置的前提
+2. 装运行时，导入账号与配置文件（导出前先脱敏备份）
+3. 双跑 24 小时：新旧两条入口同时服务，对比成功率与延迟
+4. 切客户端 DNS/地址记录，旧宿主保留一周作为回滚
+5. 回滚判据提前写死：错误率上升或首字延迟翻倍即切回
+
+**Migration checklist, zero client changes:**
+
+1. keep the **same virtual address and the same port** on the new host — that is what spares every client a config edit
+2. install the runtime, import accounts and config (back up redacted copies first)
+3. run both for 24 hours, comparing success rate and latency
+4. switch client DNS/records, keep the old host for a week as rollback
+5. fix the rollback trigger in advance: rising error rate or doubled first-token latency means switch back
+
+#### 结论 / The conclusion
+
+「路由器还是手机」不是价值判断，是四个约束的函数：**路由器赢在常开与网络位置，手机赢在余量与工具链。** 这台老路由器两项都输，所以本方案的网关放在手机；换掉路由器之后，同一套配置可以整段平移，客户端一行不改。
+
+"Router or phone" is not a matter of taste — it is a function of four constraints. **The router wins on uptime and network position; the phone wins on headroom and tooling.** This particular router loses both, so the gateway lives on the phone here; replace the router and the same configuration moves over wholesale, with no client edits.
+
+
 ---
 
 ## 和桌面端 agent 协同：躺床上蹬模型 / Cooperating with a desktop agent
@@ -1039,7 +1141,7 @@ WSL 侧本身有 systemd，服务自启用常规的 systemd unit 即可——**�
 |---|---|---|
 | 对端任务的写权限 | 受限写入 | 不给全盘权限；局域网与互联网可各配一套，放宽的代价自己认 |
 | 配对 | 关闭 | 打开后两端同码，码不符的请求直接拒绝 |
-| 配对码的强度 | — | 走明文头，挡的是误连上来的陌生设备，**挡不住同网段抓包** |
+| 配对码的强度 | — | 头是明文，挡的是误连上来的陌生设备；链路走覆盖网络时整段已加密，**只有裸网段直连时才挡不住同网段抓包** |
 | 状态文件损坏 | 强制开配对 | 读不出来就收紧，不会因为文件坏了悄悄放开 |
 | 一键关闭 | — | 局域网 / 互联网组网可分别停掉，立即生效并持久化 |
 
@@ -1066,11 +1168,436 @@ WSL 侧本身有 systemd，服务自启用常规的 systemd unit 即可——**�
 - **上上节（远程控制）**：人够得着设备——网络层 + SSH。
 - **上一节（和桌面端 agent 协同）**：提出「agent 对 agent」，但停在思路。
 - **本节**：把那条思路落成机制——发现、跨网、派发、回传、留档。
-- **下一节（宿主共存）**：回到单机，讲这套东西怎么和一台日常手机共存。
+- **下一节（分布式 agent 互联）**：把两台常驻实例之间的四条通道摊开——覆盖网络、SSH 与转发、任务通道、MCP 工具桥。
 
 搭一次网络，三样都有：**人能登进去、agent 能连过去、任务能互相派。** 这也解释了为什么「多设备」不是把几台机器拼起来，而是**让它们各自保留判断力，只在需要的时候交换结果**。
 
 ---
+
+## 分布式 agent 互联：远程算力、四条通道与 MCP 工具桥 / Distributed agent interlink: remote compute, four channels and an MCP bridge
+
+前两章分别讲了「人怎么连到别的机器」和「任务怎么派过去」。这一章把中间那层补齐：**两台都常驻的实例之间到底架了什么。** 手机侧的实例记作 **C**，桌面侧的实例记作 **W**。两者不是主从——C 赢在「一直在场、能看能点、能做判断」，W 赢在算力、GPU 与大文件。谁都可以调用对方的工具，方向由那一刻的任务决定。
+
+The last two sections covered how a human reaches another machine and how tasks get dispatched. This section fills in the layer underneath: **what is actually strung between two instances that both stay resident.** Call the phone-side instance **C** and the desktop-side one **W**. Neither is the master — C wins on being present, seeing, tapping and judging; W wins on compute, GPU and large files. Either can call the other's tools, and direction is decided by the task at hand.
+
+### 为什么「都常驻」改变了性质 / Why "both resident" changes the nature of it
+
+| 形态 / Setup | 失败的处理 / How failure is handled | 结果 / Consequence |
+|---|---|---|
+| 临时连一下 / connect occasionally | 连不上就下次再说 / retry some other time | 通道是「可用资源」，不是基础设施 / the link is a resource, not infrastructure |
+| 两端都常驻 / both resident | 连不上必须自己回来，且回来之后语义不变 / it must come back by itself, semantics unchanged | 通道变成基础设施：要稳定地址、要自愈、要状态可见 / the link becomes infrastructure: stable addresses, self-healing, observable |
+
+**设计目标因此从「能连上」变成「断了能自己回来」。** 下面四条通道，每一条都自带重连与判活，不依赖人去点一下。
+
+**The design goal therefore shifts from "it connects" to "it comes back by itself".** Each of the four channels below carries its own reconnect and liveness checks; none needs a human to poke it.
+
+**文中记号 / A note on the placeholders.** `:<fwd-a>` 与 `:<fwd-b>` 是两个方向的本地转发端口，都只绑各自机器的回环；`:<ssh-port>`、`:<mesh-port>`、`:<mcp-port>` 才是对端可达的服务端口。把这两类端口混为一谈，是这类配置最常见的一次「本来能用却连不上」。
+
+**A note on the placeholders.** `:<fwd-a>` and `:<fwd-b>` are local forward ports, each bound to its own machine's loopback; `:<ssh-port>`, `:<mesh-port>` and `:<mcp-port>` are the service ports the far side can reach. Confusing the two classes is the most common "it should work and it does not" in this kind of setup.
+
+### 分层详图 · 图三展开 / Layered detail: Diagram 3 expanded
+
+```
+C · 手机（Android + Ubuntu chroot）
+├─ 入口  本机 DSH :3080（主屏/磁贴/胶囊）；想看 W 面板 → 本机 :<fwd-b>（只绑回环，转发到 W:3080）
+├─ 工具  MCP server :<mcp-port>（只绑 tun）· 截图 / 输入 / 文件 / shell / 传感器
+├─ 任务  mesh 通道 :<mesh-port>（token 头）· 派活 / 线程 / 回传 / 留档
+├─ 模型  网关 :<gw-a> :<gw-b>
+├─ 记忆  运行时 / 文档 / 长期库
+└─ 守护  boot list → 看门狗 60s → 转发守护（flock + 退避）
+                 │
+                 │  EasyTier 覆盖网络（节点间加密 · 打洞/中继）
+                 │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+                 │
+W · 桌面（Windows + WSL2）
+├─ 入口  本机 DSH :3080；想看 C 面板 → 本机 :<fwd-a>（只绑回环，转发到 C:3080）
+├─ 工具  MCP server :<mcp-port>（只绑 tun）· 编译 / GPU / 大文件 / 转码 / 索引
+├─ 任务  mesh 通道 :<mesh-port>（token 头）
+├─ 接入  sshd :<ssh-port>（密钥认证 · 限来源地址）
+├─ 记忆  三层（与 C 各自独立）
+└─ 守护  systemd · WSL 不闲置挂起 · mirrored 网络
+```
+
+**四条通道不是四套并列方案，是同一条链路上的四层能力。** 没有 ①，后面三条都没有地址可谈；没有 ②，出问题时人进不去，只能干等自愈；没有 ③，任务就得由人一步步敲；没有 ④，凡是「需要对方某个具体能力」的事，都得为它单独写一段脚本。
+
+**These are not four competing designs but four capabilities on one link.** Without ①, the other three have no addresses to speak of. Without ②, a human cannot get in when something breaks and can only wait for self-healing. Without ③, every task has to be typed step by step. Without ④, anything that needs one specific capability on the far side turns into a bespoke script.
+
+### 四条通道各解决什么 / What each channel is for
+
+| # | 通道 / Channel | 承载 / Carrier | 典型端口 / Typical port | 鉴权 / Auth | 断开时 / On loss |
+|---|---|---|---|---|---|
+| ① | 覆盖网络 / overlay | L3 虚拟网段 / an L3 virtual subnet | — | 网络自身的节点密钥 / the overlay's own node keys | 守护重连，指数退避 / keeper reconnects with backoff |
+| ② | SSH + 端口转发 / SSH and forwards | 人类登录、控制台互投 / human login, console forwarding | `:<ssh-port>` · `:<fwd-a>` · `:<fwd-b>` | 每端一把公钥，限来源地址 / one key per side, source-restricted | 转发守护重连 / forward keeper reconnects |
+| ③ | 任务通道 / task channel | 派活、线程、回传、留档 / dispatch, threads, results, logs | `:<mesh-port>` | `X-Dsh-Mesh-Token` | 排队或明确失败 / queue or fail explicitly |
+| ④ | MCP 工具桥 / MCP bridge | `tools/list` · `tools/call` · 文件下载 / file download | `:<mcp-port>` | 同一把 token / the same token | 明确失败，不静默降级 / fail loudly, never silently downgrade |
+
+### 通道一 · 先有稳定地址 / Channel 1 · a stable address first
+
+跨机设计里最先死掉的不是服务，是**地址**。WiFi 切换、DHCP 续租、WSL 重启，都会让「上次那个 IP」失效。做法只有一条：**地址由覆盖网络给，不由局域网给。**
+
+- 每个节点加入同一张网，拿到**固定的虚拟 IPv4**，换个物理网络也不变
+- 节点用**名字**互相称呼，配置里不写死 IP
+- 节点上下线互不影响：W 关机，C 照常工作，只是那条通道断开
+- 判定在线只看「虚拟地址可达 + 端口应答」，不看「上次见过」
+
+**The first thing to die in cross-machine designs is not a service but an address.** WiFi switches, DHCP renewals and WSL restarts all invalidate "the IP from last time". There is exactly one fix: **let the overlay hand out the address, not the LAN.** Every node joins one network and gets a fixed virtual IPv4 that survives physical network changes; nodes address each other by name, never by hard-coded IP; nodes come and go without affecting the others; liveness means "virtual address reachable and port answering", not "I saw it earlier".
+
+**地址漂移的兜底 / When the address drifts anyway.** 进程启动时从指定网卡**现取** IPv4，取到就绑，取不到退回回环——宁可这一轮不可用，也不绑到 `0.0.0.0` 上碰运气。这条规则在第四通道里会再出现一次，因为它是暴露面的总闸。
+
+**Fallback for drift.** On start, the process reads the IPv4 **fresh** from a named interface, binds it if found, and falls back to loopback otherwise — better a round that is unavailable than binding `0.0.0.0` and hoping. This rule returns in channel four, because it is the master switch for exposure.
+
+### 通道二 · SSH：人进得去，控制台互投 / Channel 2 · SSH and console forwarding
+
+**SSH 在这套东西里不是「远程登录」那么简单，它是三个用途：**
+
+1. **人的后门**：出问题时，不依赖 agent 自愈，直接进去看进程、看端口、看日志
+2. **控制台互投**：两端的 Web 控制台都只绑回环，想看对方的面板，用**端口转发**把它投到本机回环，而不是把它绑到网卡上
+3. **文件与命令通道**：一次性操作、小文件搬运，不必占用任务通道
+
+| 项 / Item | 做法 / Practice |
+|---|---|
+| 监听 / listen | 对端只监听虚拟网段可达的地址，不监听公网 / bind only where the virtual subnet can reach it, never the public side |
+| 认证 / auth | 每端一把**专用**密钥（不是日常那把），`authorized_keys` 限来源虚拟地址 / a dedicated key per direction, `authorized_keys` restricted by source |
+| 转发端口 / forward ports | `:<fwd-a>` 与 `:<fwd-b>` 都只绑 `127.0.0.1`，不绑虚拟地址 / both bind `127.0.0.1` only, never the virtual address |
+| 控制台 / console | 两端都只绑 `127.0.0.1`；需要看对端时用 `-L` 转发 / both bind loopback only; reach the far console with `-L` |
+| 保活 / keep-alive | 守护进程持锁运行，断线退避重连；不挂终端 / a keeper holds a lock, reconnects with backoff, never tied to a terminal |
+| 判活 / liveness | 读 `/proc/<pid>/cmdline` 与 `comm`，不用 `pgrep -f` / read `/proc/<pid>/cmdline` and `comm`, not `pgrep -f` |
+
+**为什么控制台不能直接绑网卡。** 那个端口能驱动整个 agent——它等同于「这台机器的完整操作权」。把它绑到网段上，等于把操作权交给任何能到达该网段的东西；绑回环 + 转发，则**操作权只交给握有密钥、并主动发起连接的人**。这是本方案里最不肯让步的一条。
+
+**Why the console must not bind a real interface.** That port drives the whole agent — it is equivalent to full control of the machine. Binding it to a subnet hands that control to anything that can reach the subnet; loopback plus a forward hands it **only to whoever holds a key and initiates the connection**. This is the least negotiable rule in the whole design.
+
+**转发方向是双向的。** C 需要看 W 的面板，W 也需要看 C 的：两个方向各一条隧道、各一把密钥、各一个守护。任何一端重启，只有那一条隧道断，另一条照常——**双向不等于对称，两条腿各自独立**。
+
+**Forwards run both ways.** C needs W's panel and W needs C's: one tunnel, one key and one keeper per direction. A reboot on either side kills only that one tunnel while the other keeps running — **bidirectional is not symmetric; the two legs are independent**.
+
+### 通道三 · 任务通道：派活，不占上下文 / Channel 3 · dispatching without burning context
+
+第 9 章讲了机制，这里只补「常驻」带来的三条纪律：
+
+| # | 纪律 / Rule | 原因 / Why |
+|---|---|---|
+| 1 | **同一个任务复用同一个线程标识** / reuse one thread id per job | 对端记得前几轮结论，第二轮不必重述背景 / the far side remembers earlier rounds |
+| 2 | **修正、作废、止损必须开新线程** / corrections, cancellations and stop-losses open a new thread | 旧线程里的指令会被当成「仍在进行」，晚到的作废单可能让对端照旧执行 / a late cancellation inside an old thread gets read as "still valid" |
+| 3 | **单条载荷有上限（约两千字符）** / payloads are capped (roughly two thousand characters) | 超长任务描述会被截断，表现为「对端只做了前半句」/ long descriptions get truncated and the far side executes half of it |
+
+**第二条是最容易踩的。** 本机实测过一次：作废单发在旧线程里，对端按原指令继续跑了半个多小时，直到有人发现。**结论：更正类消息一律新线程，且新线程第一句就写「作废上一线程，不要再执行」。**
+
+**Rule two is the one people trip on.** A measured case here: a cancellation sent inside the old thread, and the far side kept running the original job for over half an hour before anyone noticed. **Conclusion: corrections always open a new thread, whose first line is "the previous thread is void, stop executing it".**
+
+**大载荷不要挤进任务通道。** 任务通道是给指令和结果用的；GB 级产物走文件端点（第四通道）或 `rsync`，否则要么被截断，要么把对端的内存吃光。
+
+**Do not squeeze large payloads through the task channel.** It is for instructions and results; gigabyte artefacts go through the file endpoint (channel four) or `rsync`, otherwise they are either truncated or they eat the far side's memory.
+
+### 手机跑不动的时候：远程算力 / When the phone cannot hold the build
+
+这不是「顺便用一下台式机」，是这套形态最硬的需求：**手机能判断、能验证，但大型编译与构建天生不属于它。** 内存峰值、多核吞吐、散热上限、存储写入量——四项里手机最少输三项。
+
+| 任务 / Task | 手机能不能 / Feasible on the phone | 真正的瓶颈 / Real bottleneck | 桌面耗时 / On the desktop |
+|---|---|---|---|
+| 大型 C/C++（内核、原生库、AOSP 模块）/ large C/C++ (kernel, native libs, AOSP modules) | 不能 / no | 20 GB 级内存峰值、长时间多核 / 20 GB-class peaks, hours of all-core work | 30–90 min |
+| 多模块 JVM（Gradle）/ multi-module JVM builds | 勉强，但会热节流 / barely, and it throttles | 构建守护进程本身吃 3 GB 以上 / the build daemon alone eats 3 GB+ | 5–15 min |
+| Rust / 交叉编译 / Rust and cross builds | 能跑但慢 / runs, slowly | 依赖下载与编译缓存大 / dependency downloads and caches | 2–10 min |
+| 大文件逆向（多核 JVM）/ large-file reverse engineering | 1.5 小时量级并明显发热 / ~1.5 h and it gets hot | 堆内存与 CPU 时长 / heap size and CPU time | 明显更快 / much faster |
+| 视频转码、批量图片 / transcoding, batch images | 能跑但吃力 / runs, struggles | 缺少可用的硬件编码路径 / no usable hardware encode path | GPU 加速 / GPU-accelerated |
+| 产物写入（GB 级）/ GB-scale artefacts | 存储与写入寿命都要算 / storage and write endurance both count | 连续写放大 / sustained write amplification | 磁盘随便用 / disks are cheap |
+
+**三条判据，满足任意一条就该派出去：**
+
+1. **内存峰值超过手机可用余量**——不是「跑起来慢」，是「根本跑不完」
+2. **预计超过十分钟且期间你要用手机**——热节流会把 10 分钟变成 40 分钟
+3. **产物超过手机剩余存储**——写不下就是写不下
+
+**Three triggers — any one of them means dispatch:**
+
+1. **peak memory above what the phone has free** — not "slow", but "it never finishes"
+2. **longer than ten minutes while you need the phone** — thermal throttling turns ten minutes into forty
+3. **artefacts larger than free storage** — if it does not fit, it does not fit
+
+#### 派活模板 / The dispatch template
+
+```
+目标：构建什么，产物落在哪个目录
+环境：需要哪套工具链、哪个版本、哪些环境变量
+约束：只允许写 /work/<job>，不要动既有工程与全局缓存
+验收：必须回传 退出码 + 产物清单（路径、大小、哈希）+ 日志尾部 100 行
+失败：把错误原文前 200 行贴回，不要自行改依赖或降版本
+```
+
+四行里最容易被省掉的是**验收**和**失败**。省掉的后果很具体：对端「跑完了」但你没拿到产物路径；或者对端失败后自己改了依赖，第二次跑出来的东西和你以为的不是一个版本。**派活不是许愿，是带着验收标准的委托。**
+
+The two lines people drop are **acceptance** and **failure**. The consequences are concrete: the far side "finished" but you never got the artefact path; or it failed, changed a dependency on its own, and the second run is not the version you think it is. **Dispatch is not a wish — it is a commission with acceptance criteria.**
+
+#### 完整链路：一次远程构建 / The full path: one remote build
+
+```
+C 判定：内存不够，派出去
+  ↓  派发（线程 + 模板四段）
+W 收到 → 自己开构建 → 失败一次 → 自己重试 → 成功
+  ↓  回传：退出码 0 · 产物 /work/job-1203/out.tar · 12.4 MB · sha256:…
+C 用文件端点分块下载 → 校验大小与哈希 → 与上次产物比对
+  ↓  你：「装上试试」
+C 把产物投到手机侧验证环境 → 跑一遍冒烟测试 → 通过
+  ↓  结论进记忆：这次怎么构建的、哪一步踩过坑
+```
+
+**注意两处：** 产物**不走任务通道**（那是给指令的），走文件端点或 `rsync`；**验证留在手机侧**——手机是最贴近真实使用场景的那一端，桌面只负责产出。
+
+**Note two things:** artefacts **never travel through the task channel** (that is for instructions) but through the file endpoint or `rsync`; and **verification stays on the phone** — the phone is closest to the real usage, the desktop only produces.
+
+#### 为什么不是 SSH 直接跑 / Why not just SSH and run it
+
+| 做法 / Approach | 适合 / Fits | 不适合 / Does not fit |
+|---|---|---|
+| SSH 直连 / direct SSH | 一条命令、结果就一行 / one command, one line of output | 多阶段构建、失败要重试、日志几百行 / multi-stage builds, retries, hundreds of log lines |
+| 互派任务 / dispatch | 目标清楚、过程可以让对方自主 / clear goal, process can be autonomous | 毫秒级来回、需要你逐步确认 / millisecond turnarounds, step-by-step confirmation |
+
+**编译天然是第二种。** 它会失败、会重试、会产生几百行日志、会有中间产物——这些过程压回手机上下文，等于把「省下来的算力」又换成「烧掉的上下文」。
+
+**Builds are naturally the second kind.** They fail, retry, produce hundreds of lines and intermediate artefacts; pulling all of that back into the phone's context trades saved compute for burned context.
+
+### 通道四 · MCP 工具桥：把能力变成工具 / Channel 4 · the MCP bridge: capability as tools
+
+#### 为什么要这一层 / Why this layer exists
+
+没有它，C 想用 W 的 GPU 就得为这件事写一段专用脚本；W 想用 C 的虚拟屏截图，又得写另一段。**两边能力一多，就是 N×M 段脚本。** MCP 把「对方有什么能力」统一成一张工具清单：列出、调用、返回结果，语义固定。
+
+Without it, C wanting W's GPU means one bespoke script, and W wanting a screenshot from C means another. **With N capabilities on each side you get N×M scripts.** MCP collapses "what the far side can do" into one tool list: list, call, return — fixed semantics.
+
+| 侧 / Side | 暴露什么 / What it exposes | 只读还是可写 / Read-only or writable |
+|---|---|---|
+| C（手机）/ C (phone) | 虚拟屏截图、控件树、点击与输入、文件读写、shell、通知与传感器 / screenshots, view tree, taps and input, file IO, shell, notifications, sensors | 截图与读取只读；点击与写入需显式工具 / capture and reads are read-only; taps and writes are separate tools |
+| W（桌面）/ W (desktop) | 编译、GPU 推理、批量转码、大文件索引、OCR / builds, GPU inference, batch transcoding, large-file indexing, OCR | 产物写进约定目录，工具返回路径 / artefacts land in agreed directories, tools return paths |
+
+**共同约定：工具名不暴露本机路径，参数里只出现「约定目录之内的相对路径」。** 这样对端换机器、换目录都不影响调用方。
+
+**Shared rule: tool names never leak local paths, and arguments carry only relative paths inside agreed directories.** The far side can change machines or directories without breaking callers.
+
+#### 绑定：只绑隧道接口 / Binding: the tunnel interface only
+
+```
+启动 ─▶ 从 MCP_BIND_IFACE 指定网卡读 IPv4
+          ├─ 读到 ─▶ 绑该地址
+          └─ 读不到 ─▶ 绑 127.0.0.1（本轮不可用，但不暴露）
+```
+
+三条禁令：
+
+- **不绑 `0.0.0.0`**：那等于让物理网段、乃至同机的任何网络都能试
+- **不绑公网地址**：这套方案的前提就是不开公网端口
+- **不靠「上次那个 IP」**：地址漂移之后旧值会绑到不存在的网卡上，进程起不来却不报错
+
+**Three prohibitions:** never `0.0.0.0` (that exposes it to the physical segment and anything on the host); never a public address (the premise is no public ports at all); never "the IP from last time" (after drift, the stale value binds a dead interface and the process fails to start while looking fine).
+
+#### 鉴权：复用同一把 token / Auth: reuse the same token
+
+| 项 / Item | 做法 / Practice |
+|---|---|
+| 头 / header | `X-Dsh-Mesh-Token: <secret>`，与任务通道同一把 / same secret as the task channel |
+| 链路 / link | 头是明文，但整条链路在覆盖网络里已加密，不是裸奔 / the header is plaintext, but the link under it is encrypted by the overlay |
+| 来源 / source | 只有持有 secret 的节点能调用；无匿名模式 / only nodes holding the secret; no anonymous mode |
+| 轮换 / rotation | secret 改动后，两侧守护各重启一次，旧连接全部失效 / after rotation, restart both keepers; old connections die |
+| 审计 / audit | 每次调用记来源地址、工具名、耗时、结果码 / per call: source, tool, duration, result code |
+
+**为什么不给 MCP 单独一套凭证。** 多一套凭证就多一处会不同步的地方；任务通道和工具桥本来就只在同一张虚拟网段内互相调用，**同一把 secret + 同一张网** 已经是最小面。
+
+**Why not a separate credential for MCP.** A second credential is a second thing to fall out of sync; the task channel and the bridge are only ever called from inside the same virtual subnet, so **one secret plus one network** is already the minimal surface.
+
+#### 单实例：一把锁 / One instance, one lock
+
+工具桥是**单实例**的：同一台机器上两个进程抢同一个端口，后者绑定失败却可能以「已启动」的样子留在后台，调用方就会连到一个不存在的服务上。做法是**文件锁**：
+
+- 启动先 `flock` 拿锁，拿不到就直接退出并打印「已有实例在跑」
+- 锁文件与进程绑生命周期，进程被强杀后锁自动释放
+- **锁文件在运行期间不要删**：删了锁，第二个实例就能起来抢端口
+
+**The bridge is single-instance.** Two processes racing for one port can leave the loser looking "started" while bound to nothing, and callers then talk to a service that does not exist. Hence a file lock: `flock` on start, exit with "an instance is already running" if it fails; the lock lives and dies with the process; **do not delete the lock file while running** — deleting it lets a second instance grab the port.
+
+#### 大载荷：文件端点 / Large payloads: the file endpoint
+
+JSON-RPC 里塞二进制是错的：base64 会膨胀三分之一，还会被单条消息上限截断。所以工具**只返回路径与摘要**，真正的产物走 HTTP：
+
+```
+GET /file?name=<相对路径>
+  ├─ 路径必须在白名单目录内，禁绝对路径、禁 `..`
+  ├─ 只读，不允许覆盖已有文件
+  └─ 超限直接拒绝，并给出实际大小
+```
+
+**规则一句话：JSON 走指令，文件走端点，两者不混。**
+
+**In one line: instructions over JSON, artefacts over the endpoint, never mixed.**
+
+#### 失败语义 / Failure semantics
+
+工具桥**不允许静默降级**：连不上就报「对端不可达」，不要假装「本机也能做」然后返回一个质量更差的结果。原因很实际——**降级的结果看起来是对的**，等发现时已经写进记忆、进了结论，清理成本远高于一次明确的失败。
+
+**No silent degradation.** If the bridge cannot reach the far side, it reports "unreachable" instead of quietly doing a worse job locally. The reason is practical: **a degraded result still looks correct**, and by the time anyone notices it is already in memory and in the conclusions.
+
+### 互相修复：两边都能从外面救对方 / Repairing each other from the outside
+
+两端常驻最实际的收益不是算力，是**冗余**：一台的 agent 起不来时，另一台可以从外面把门打开。前提是三条——对方有可登录的入口（SSH）、有人知道怎么拉起服务（自启清单）、修复动作有留档（任务记录）。
+
+| 故障 / Fault | 从哪边修 / Fixed from | 怎么修 / How | 边界 / Limit |
+|---|---|---|---|
+| chroot 起不来、依赖坏了 / chroot will not start, broken deps | W → C | SSH 进去看启动日志、补依赖、拉起服务 / log in, read the boot log, restore deps, start services | 不动 Android 分区 / never touch Android partitions |
+| 网关不响应、上游全挂 / gateway dead | W → C | 查进程、端口、上游配置，重启网关 / check process, port, upstreams; restart | 需要 C 侧自启兜底 / needs the boot list on C |
+| 端口转发断了、面板打不开 / forwards dead, panel unreachable | 任一侧 / either side | 杀守护、清锁、重起；先只读确认再动手 / kill keeper, clear lock, restart | 锁文件运行中不删 / do not delete a live lock |
+| WSL 被挂起、节点消失 / WSL suspended, node gone | C → W | 派任务或 SSH 唤醒；查 systemd 单元 / wake by dispatch or SSH; check units | 唤醒需宿主配合 / the Windows host must cooperate |
+| 编译环境依赖坏了 / broken build deps | C → W | 走 MCP 或任务通道跑修复脚本，回传日志 / run a repair script over MCP or the task channel | 不动宿主 Windows / never touch the Windows host |
+| token 过期、时钟漂移 / expired token, clock drift | 任一侧 / either side | 同步时钟、轮换 token、两侧守护各重启一次 / sync clocks, rotate, restart both keepers | 轮换要记时间 / record the rotation time |
+
+**四条修复纪律：**
+
+1. **先只读诊断，再动手。** 三条命令能看清的事，不要直接重启。
+2. **只修运行环境，不动对方的数据。** 修依赖可以，删工程不行。
+3. **每次修复留档**：谁修的、改了哪个文件、验证命令是什么、结果如何。
+4. **修复脚本走同一条加密通道。** 不引入第三方跳板，也不临时开公网端口——**救火的时候最容易破坏边界，所以边界必须提前写死。**
+
+**Four rules for repair:**
+
+1. **Read-only diagnosis first.** If three commands can tell you what is wrong, do not start by rebooting.
+2. **Fix the runtime, never the other side's data.** Restoring a dependency is fine; deleting a project is not.
+3. **Every repair leaves a record**: who, which file, which verification command, what result.
+4. **Repair scripts travel the same encrypted channel.** No third-party jump host, no temporarily opened public port — **boundaries are easiest to break during a fire, so they must be fixed in advance.**
+
+**一个真实的方向感：** 手机侧坏掉时，桌面侧是「备用控制台」；桌面侧坏掉时，手机侧是「备用控制台」。两边都坏的概率远低于单边坏，而两边的故障原因很少相同——一个是 Android 侧升级，一个是 Windows 侧休眠。**这就是为什么要两台常驻，而不是一台常驻 + 一堆被管设备。**
+
+**A real sense of direction:** when the phone breaks, the desktop is the standby console; when the desktop breaks, the phone is. Both failing at once is far rarer than either, and the causes rarely match — one is an Android update, the other a Windows sleep. **That is why two resident instances beat one resident plus a pile of managed devices.**
+
+### 一次跨机工具调用，端到端 / One cross-machine tool call, end to end
+
+```
+你（手机）：「用桌面的 GPU 把这一批图跑一遍识别」
+  ↓
+C 的 agent：判断本机不合适 → 选 W 侧的工具
+  ↓
+C ── tools/call(gpu_batch, {dir: "inbox/2026-12", out: "out/1203"}) ──▶ W:<mcp-port>
+  ↓
+W：校验 token 与目录 → 起独立进程跑 GPU → 写产物到约定目录
+  ↓
+W ── 返回 {count, out_dir, summary} ──▶ C
+  ↓
+C ── GET /file?name=out/1203/summary.json ──▶ W   （分块下载）
+  ↓
+C：结果进记忆 → 回你一句「跑完了，重复 37 组」
+  ↓
+W：进程退出，显存归还（按需拉起，不用即释放）
+```
+
+**注意最后一步。** 工具调用不是常驻服务：GPU 只在这一次调用里被占用，跑完就退。**能力是常驻的，占用不是**——两者混为一谈，桌面就会被一个「忘了退出的进程」长期吃住。
+
+**Note the last step.** A tool call is not a resident service: the GPU is held for this call only and released on exit. **The capability is resident; the occupancy is not.** Confusing the two lets one forgotten process camp on the desktop indefinitely.
+
+### 一条加密网上的五种用法 / Five uses of one encrypted overlay
+
+把「穿透 + 加密」这层单独说清，因为它同时承载五件事，很多人以为要装五套东西。**实际是同一条链路上的五种用法：**
+
+| # | 用法 / Use | 协议与形态 / Protocol and shape | 走哪条通道 / Channel | 鉴权 / Auth | 典型场景 / Typical case |
+|---|---|---|---|---|---|
+| 1 | **token 调用与数据传输** / token calls and data transfer | HTTP JSON + 分块下载 / HTTP JSON plus chunked download | 任务通道 · 文件端点 / task channel, file endpoint | `X-Dsh-Mesh-Token` | 派活、回传结果、拉取 GB 级产物 / dispatch, results, GB-scale artefacts |
+| 2 | **网关互联** / gateway interlink | OpenAI 兼容 `/v1` / OpenAI-compatible `/v1` | 模型网关端口 / gateway port | 每调用方一把 API key / one key per caller | 桌面用手机的账号额度；手机用桌面的本地模型 / desktop uses the phone's quota; phone uses the desktop's local model |
+| 3 | **MCP 互相调用** / MCP mutual calls | JSON-RPC `tools/list` · `tools/call` / JSON-RPC | MCP 端口 / MCP port | 同一把 token / same token | 调对方的 GPU、编译、截图、控件树 / GPU, builds, capture, view tree |
+| 4 | **SSH 互相登录** / SSH both ways | SSH + 端口转发 / SSH and forwards | `:<ssh-port>` | 每方向一把公钥 / one key per direction | 人工排障、一次性命令、控制台互投 / troubleshooting, one-off commands, console forwarding |
+| 5 | **环境互相修复** / mutual repair | 1 + 4 的组合 / a mix of 1 and 4 | SSH + 任务通道 / SSH and the task channel | 公钥 + token | 一端起不来，另一端从外面救 / one side down, the other fixes it |
+
+#### 加密与穿透各管什么 / What encryption and traversal each cover
+
+| 层 / Layer | 解决 / Solves | 不解决 / Does not solve |
+|---|---|---|
+| **覆盖网络** / overlay | NAT 穿透（打洞，失败走中继）、节点间链路加密、固定虚拟地址 / NAT traversal (hole punching, relay on failure), link encryption between nodes, fixed virtual addresses | 谁有权调用某个端口——那是应用层的事 / who may call a port — that is the application layer |
+| **应用层** / application | token、公钥、来源限制、只绑隧道接口 / tokens, keys, source restriction, binding the tunnel interface only | 链路上的窃听与中间设备——那是网络层的事 / link-level interception — that is the network layer |
+
+**两句话记住：加密不等于授权，打洞不等于开公网。** 覆盖网络把「能到达」这件事解决了；「能不能用」由 token 与公钥决定；「暴露多大面」由绑定策略决定（只绑隧道接口，不绑 `0.0.0.0`，不绑公网）。
+
+**Two sentences worth keeping: encryption is not authorisation, and hole punching is not a public port.** The overlay solves reachability; token and keys decide permission; binding decides exposure (tunnel interface only — never `0.0.0.0`, never the public side).
+
+#### 为什么不用端口映射 / Why not port forwarding
+
+| 做法 / Approach | 暴露面 / Exposure | 失效方式 / Failure mode |
+|---|---|---|
+| 公网 IP + 端口映射 / public IP plus port forwarding | 全互联网可试，扫描器每天都在试 / the whole internet can try; scanners try daily | 一个弱口令就是一次入侵 / one weak credential is a breach |
+| 第三方内网穿透 / third-party tunnel service | 流量过别人的机器 / traffic crosses someone else's box | 服务商停服、限速、被墙 / the vendor shuts down, throttles, or gets blocked |
+| 覆盖网络 + 应用层鉴权 / overlay plus app-layer auth | 只有持密钥的节点能到达 / only nodes with keys can reach | 节点掉线，重连即恢复 / a node drops, reconnects, resumes |
+
+**第三条不是「更安全的端口映射」，是换了一个前提：不再假设「网络边界可信」。** 每条连接都要过鉴权，每个服务只绑该绑的接口，随时可以一键关掉整张网——这三个动作在端口映射方案里都做不到。
+
+**The third row is not a safer port forward; it changes the premise: the network boundary is no longer assumed trustworthy.** Every connection passes auth, every service binds only what it should, and the whole mesh can be switched off in one move — none of which port forwarding allows.
+
+#### 一句总结 / In one line
+
+**穿透负责「找得到」，加密负责「路上看不见」，token 与公钥负责「进门要对暗号」，绑定负责「门开在哪面墙」。** 四件事各管一段，缺一件这套互联就不成立。
+
+**Traversal finds the way, encryption hides the road, tokens and keys check the password at the door, and binding decides which wall the door is on.** Four jobs, four owners; drop one and the interlink no longer holds.
+
+### 断线、重启、地址漂移 / Disconnects, reboots, address drift
+
+| 故障 / Fault | 表现 / Symptom | 恢复机制 / Recovery | 验证 / Verify |
+|---|---|---|---|
+| 覆盖网络断 / overlay down | 虚拟地址不可达 / virtual address unreachable | 守护重连，退避 5 s→5 min / keeper reconnects, backoff 5 s to 5 min | `ping <virtual-ip>`，再看节点列表 / then the node list |
+| 隧道断 / tunnel down | 本机转发端口无响应 / local forward port dead | 转发守护重连；不重建密钥 / keeper reconnects; keys untouched | 本机端口 `curl` 得到对端页面 / local curl returns the far page |
+| 工具桥退出 / bridge exited | `tools/call` 报连接拒绝 / connection refused | 监管拉起；flock 防双开 / supervisor restarts; flock prevents doubles | 端口绑在隧道地址上，不是 `0.0.0.0` / bound to the tunnel address |
+| 对端重启 / far side reboots | 一段时间全断 / total outage for a while | 对端自启清单拉起服务；调用方重试 / boot list brings services up; callers retry | 重连后线程仍在，旧结果能取 / thread intact, old results fetchable |
+| 地址漂移 / address drift | 进程起来但绑错 / process up, bound wrong | 启动现取接口地址，取不到退回环 / read interface address at start | `ss -lntp` 看绑定地址 / check bound address |
+
+**双端重启的顺序不重要。** 谁先起来都可以：先起的一端等另一端，服务起来后自然可达。**顺序无关**是这套设计的硬指标——如果必须「先起谁再起谁」，那它就不是基础设施。
+
+**Boot order does not matter.** Either side first: the early one waits, and once the other is up it becomes reachable. **Order independence is a hard requirement** — anything that needs "start this one first" is not infrastructure.
+
+### 端口与自检 / Port map and self-check
+
+```sh
+# 1. 覆盖网络：节点在，地址对
+easytier-cli node | grep -E '<c-name>|<w-name>'
+
+# 2. 监听面：MCP 与任务通道只出现在隧道地址上
+ss -lntp | grep -E ':(<mcp-port>|<mesh-port>)'
+#    期望：10.<a>.<b>.<c>:<mcp-port>  ...  不是 0.0.0.0 或 *:<mcp-port>
+
+# 3. 鉴权：无 token 必须被拒
+curl -s -o /dev/null -w '%{http_code}\n' http://10.<a>.<b>.<w>:<mcp-port>/tools/list
+#    期望：401
+
+# 4. 工具清单：带 token 能列出
+curl -s -H "X-Dsh-Mesh-Token: <secret>" http://10.<a>.<b>.<w>:<mcp-port>/tools/list | head
+
+# 5. 单实例：只有一个进程持锁
+ls -l /run/<bridge>.lock && ps -o pid,args -p "$(cat /run/<bridge>.lock)"
+#    锁文件若只存锁、不存 pid，用 fuser 或 ss -lntp 反查占用者
+```
+
+**端点路径按你的实现而定**——上面用 `/tools/list` 作示意，换成你实际暴露的路径即可；判据是「无 token 401、有 token 200」，而不是路径名。
+
+**自检的意义不在「跑一遍」，在「下次出问题时有据可查」。** 这五条覆盖了四通道的每一层，任何一条不对，故障范围就锁定了。
+
+**The point of the checklist is not the run itself but having evidence next time something breaks.** These five lines cover every layer; whichever fails localises the fault.
+
+### 边界与纪律 / Boundaries and discipline
+
+| 项 / Item | 默认 / Default | 说明 / Note |
+|---|---|---|
+| 只连自有设备 / own devices only | 强制 / hard | 这张网里只有自己的手机、桌面、服务器 / only your own phone, desktop, server |
+| 匿名调用 / anonymous calls | 不存在 / none | 两个通道共用一把 token，没有「免鉴权」开关 / one token, no no-auth switch |
+| 写类工具 / writable tools | 显式命名 / explicit names | 截图与读取只读，写入是单独的工具，调用前看得见 / reads are separate from writes |
+| 大载荷 / large payloads | 走文件端点 / file endpoint | 只读白名单目录，禁绝对路径与 `..` / whitelisted dirs, no absolute paths, no `..` |
+| 危险动作 / consequential actions | 留给人 / left to the human | 删数据、改系统配置、动生产服务，要求在指令里写明「先停下来问」 / require "stop and ask" in the instruction |
+
+**三条硬规矩：**
+
+1. **能力可以共享，权限不共享。** 调用方拿到的是「这个工具能做什么」，不是「对端那台机器的 root」。
+2. **任何一条通道断了，都必须是「明确失败」而不是「换个方式凑合」。** 凑合的结果会污染记忆与结论。
+3. **工具桥不开公网、不绑 `0.0.0.0`、不设无鉴权模式。** 这三条没有例外，也没有「临时打开一下」的口子。
+
+**Three hard rules:** capability is shared, authority is not; any broken channel must fail loudly rather than improvise; and the bridge never touches the public internet, never binds `0.0.0.0`, and never runs without auth — no exceptions, no "temporarily open" loophole.
+
+### 和前后章的关系 / How it fits
+
+- **上上章（远程控制）**：人够得着设备——网络层与 SSH。本章把它扩成「双向」。
+- **上一章（多设备派活）**：任务怎么交出去。本章补上「任务之外，能力怎么被直接调用」。
+- **本章**：四条通道各自的自愈、绑定、鉴权、失败语义——把「能连」变成「可依赖」。
+- **下一章（宿主共存）**：回到单机，讲这些服务怎么和一台日常手机共存，不打架。
+
+Set the link up once and you get four things: **stable addresses, a human back door, a task channel, and a tool bridge.** The difference between a demo and infrastructure is exactly the four columns above — binding, auth, single instance, and failure semantics.
 
 ## 宿主共存设计 / Host coexistence design
 
@@ -1112,6 +1639,8 @@ WSL 侧本身有 systemd，服务自启用常规的 systemd unit 即可——**�
 - **Before coexistence tuning**, some finance apps may refuse to start. The three decisions in §4 exist to address exactly this; once done, they work normally — but results vary by model, OS version and app version. **Verify yourself** before relying on it for daily use
 - 维护成本：内核适配、依赖治理、内存回收都是自己的活
 - Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
+- 多一台常驻实例 = 多一套升级、密钥与 token 轮换；跨机链路的故障面比单机大，自检与留档不是可选项
+- A second resident instance means a second upgrade path, key set and token rotation; the cross-machine link adds failure surface, so self-checks and logs are not optional
 - 全链路稀有 = 踩坑没有 StackOverflow 答案，一切自己排查
 - Rarity means no StackOverflow answers — you debug everything yourself
 - **这是台会砖的设备**。别拿主用机做，备用机先把救砖链路自己走一遍 / **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
@@ -1950,7 +2479,11 @@ $ ss -ltnp | grep 3080              # DSH 仍在监听
 
 **Q: 为什么不用电脑？/ Why not a PC?**
 
-形态自由：算力不够就编排，屏幕太小就远程。随身携带的主机比桌上的主机更常在场。
+不是二选一。手机管在场、判断与确认；**重活派给电脑**——编译、构建、GPU 推理、批量处理，产物拉回手机验证。两台常驻实例互相调用工具，见「分布式 agent 互联」。
+
+**Q: 两台机器之间到底要架什么？/ What has to be strung between two machines?**
+
+一条加密覆盖网络 + 四条通道：任务通道（派活与回传）、MCP 工具桥（能力互调）、SSH（人进得去、控制台互投）、端口转发。再加两条纪律：只绑隧道接口、只连自己的设备。
 
 **Q: 和量产「AI 手机」的区别？/ How is this different from commercial "AI phones"?**
 

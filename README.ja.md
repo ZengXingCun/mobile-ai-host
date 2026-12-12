@@ -33,27 +33,28 @@
 | 7 | [遠隔操作](#遠隔操作スマホは持ち歩ける運用端末--remote-control-the-phone-as-a-pocket-ops-terminal) | ルーター・サーバー・NAS |
 | 8 | [デスクトップ側 agent との協調](#デスクトップ側-agent-との協調--cooperating-with-a-desktop-agent) | ベッドから動かす |
 | 9 | [多設備 harness 協調：互いに仕事を投げる](#多設備-harness-協調互いに仕事を投げる--multi-device-harness-cooperation-dispatching-work-to-each-other) | LAN が違っても投げられる |
+| 10 | [分散エージェント連携：リモート演算・四つのチャネル・MCP ツールブリッジ](#分散エージェント連携リモート演算四つのチャネルmcp-ツールブリッジ--distributed-agent-interlink-remote-compute-four-channels-and-an-mcp-bridge) | 常駐二台の双方向連携、四つのチャネル、ツールブリッジ |
 
 ### 三 · どう組むか / How to build it
 
 | # | Section | In one line |
 |---|---|---|
-| 10 | [ホストとの共存設計](#ホストとの共存設計--host-coexistence-design) | 日常機にするために |
-| 11 | [実測した消費電力](#実測した消費電力--measured-power-profile) | 場面ごとの電流 |
-| 12 | [コスト（正直に）](#コスト正直に-the-costs-honest) | 正直な側面 |
-| 13 | [組立手順](#組立手順--build-walkthrough) | 八段階の骨組み |
-| 14 | [完全な導入手順](#完全な導入手順--full-deployment-walkthrough) | 検証コマンド付きのゼロから一 |
-| 15 | [組立手順の詳細](#組立手順の詳細--build-notes) | 各段階で詰まる場所 |
+| 11 | [ホストとの共存設計](#ホストとの共存設計--host-coexistence-design) | 日常機にするために |
+| 12 | [実測した消費電力](#実測した消費電力--measured-power-profile) | 場面ごとの電流 |
+| 13 | [コスト（正直に）](#コスト正直に-the-costs-honest) | 正直な側面 |
+| 14 | [組立手順](#組立手順--build-walkthrough) | 八段階の骨組み |
+| 15 | [完全な導入手順](#完全な導入手順--full-deployment-walkthrough) | 検証コマンド付きのゼロから一 |
+| 16 | [組立手順の詳細](#組立手順の詳細--build-notes) | 各段階で詰まる場所 |
 
 ### 四 · 参考 / Reference
 
 | # | Section | In one line |
 |---|---|---|
-| 16 | [FAQ](#faq) | よくある三つの質問 |
-| 17 | [実測の証拠](#実測の証拠--live-evidence) | 本機の実測値 |
-| 18 | [実測動画](#実測動画--a-recorded-run) | 動く証拠：検出環境＋仮想画面の実アプリ |
-| 19 | [リンクと共有について](#リンクと共有について--on-links-and-sharing) | リンクを控えめにする理由 |
-| 20 | [連絡先](#連絡先--contact) | Issues 優先 |
+| 17 | [FAQ](#faq) | よくある四つの質問 |
+| 18 | [実測の証拠](#実測の証拠--live-evidence) | 本機の実測値 |
+| 19 | [実測動画](#実測動画--a-recorded-run) | 動く証拠：検出環境＋仮想画面の実アプリ |
+| 20 | [リンクと共有について](#リンクと共有について--on-links-and-sharing) | リンクを控えめにする理由 |
+| 21 | [連絡先](#連絡先--contact) | Issues 優先 |
 
 ---
 
@@ -138,7 +139,32 @@
 
 > **図中の `:<gw-a>` `:<gw-b>` `10.<a>.<b>` はプレースホルダです。** ポートもセグメントも設定で自分が決めるもので、両端が一致していれば何でも構いません。本稿では伏せています——実際のポートとセグメントは環境の指紋であり、書いても読者に参考価値がなく、照合に使われうるからです。
 
-### 二枚を繋げて見る / Joining the two
+### 図三 · 常駐二台の四つのチャネル / Diagram 3 · four channels between two resident instances
+
+```
+C · スマホ（常駐・携帯）
+├─ ツール  本機操作 · 仮想画面 · 撮影
+├─ モデル  ゲートウェイ :<gw-a> :<gw-b>
+└─ 記憶    実行時 / 文書 / 長期ストア
+        │
+        │  1  オーバーレイ（暗号化 · 穴あけ/中継 · 固定アドレス）
+        │  2  SSH + ポート転送（人の後門、コンソール相互）
+        │  3  タスクチャネル（token ヘッダ · スレッド再利用 · 結果）
+        │  4  MCP ツールブリッジ（能力を tools に · 成果物は HTTP）
+        │
+        │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+        │
+W · デスクトップ（常駐・演算）
+├─ ツール  ビルド · GPU · 大容量ファイル · トランスコード
+├─ モデル  ローカルモデル（任意）
+└─ 記憶    三層（C とは独立）
+```
+
+**この図が答えるのは「二台の間になにがあるか」です。** **C = スマホ側の常駐インスタンス、W = デスクトップ側の常駐インスタンス**；1〜4 は一本の回線上の四つの能力であって、四つの並立した案ではありません——詳細は「分散エージェント連携」の章で展開します。
+
+**W 側の「ローカルモデル（任意）」は、デスクトップ自身もモデルサービスを持てることを示します（ポート表記は構成次第）。C 側の二つのゲートウェイは前出の表記のままです。** 両側にゲートウェイがあり得る——これが「どちらの枠が都合よいかで選ぶ」という意味です。
+
+### 三枚を繋げて見る / Joining the three
 
 | やりたいこと / You want | どの図 / Which | 関わる構成要素 / Components |
 |---|---|---|
@@ -146,6 +172,7 @@
 | スマホが他の機器を動かす（運用、投入） | 図二・外向き | EasyTier + SSH / agent プロトコル |
 | 他の機器がスマホのモデル枠を使う | 図二・内向き | EasyTier + ゲートウェイ :<gw-a> / :<gw-b> |
 | スマホとデスクトップで一つの長い作業 | 両方 | 図一が判断、図二が演算 |
+| 常駐二台が互いのツールを呼ぶ（連携と MCP） | 図三 | オーバーレイ + SSH + タスクチャネル + MCP ブリッジ |
 
 ### 層の責務 / Layer responsibilities
 
@@ -424,6 +451,8 @@ am force-stop <pkg>        # 直ちに取り戻す
 ## 仮想画面をデバッグ用サンドボックスにする / The virtual display as a debug sandbox
 
 出前は入門編です。この構成の本当の価値はここにあります：**「アプリをデバッグすること」と「スマホを使うこと」を完全に分離できる**。
+
+**先に境界を書きます：この章の操作は、自分が所有するか明示的に許可された機器とアプリに限ります——自分のビルド、自分のアカウント。**
 
 ### なぜ仮想画面が適しているのか / Why the virtual display is the right place
 
@@ -814,6 +843,59 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<gw-a>/v1/models
 
 **There is no centre.** Use whoever is online, whichever account quota fits better.
 
+### ゲートウェイはどこに置くか：ルーターかスマホか / Where the gateway lives: router or phone
+
+前節では「どのノードがオンラインでも、そのゲートウェイを使える」と述べました。では**最初の一台**はどこに置くべきでしょうか。どちらの候補も成立します——ルーターとスマホは、家庭の中で 24 時間動き続ける数少ない二台です。選択は好みではなく、四つの制約で決まります。
+
+#### 四つの判断基準 / Four constraints
+
+| # | 基準 / Constraint | ルーター / Router | スマホ / Phone |
+|---|---|---|---|
+| 1 | **常時稼働と電力 / uptime and power** | 常時通電、筐体全体で 5–15 W | 常時充電か大容量バッテリーで駆動。待機時はミリワット級 |
+| 2 | **余力 / headroom** | 旧型は 128–256 MB、シングルコア MIPS/ARM——Node ランタイムを載せる余地がありません。近年の ARM64 + 512 MB 以上ならコンテナが動きます | 8–16 GB、日常利用の後でも数 GB が空きます |
+| 3 | **保守性 / maintainability** | ランタイムと依存はベンダーのファームウェアで頭打ち。Node/Python のバージョンは数年遅れます | chroot 内に apt/npm が揃い、必要なものを何でも入れられます |
+| 4 | **停電復帰 / power-loss recovery** | 設定しておけば通電復帰で自動起動します | 起動リストが立ち上げます。数十秒遅くなります |
+
+#### なぜ本構成ではスマホに置くのか / Why this setup hosts it on the phone
+
+正直に言えば：**スマホのほうがゲートウェイに向いているからではなく、このルーターが古すぎるからです。** 残ったメモリでは数十 MB の常駐プロセスすら保持できません——起動即回収されるか、そもそも動くランタイムがありません。スマホに置くのは**ハードウェアに強いられた選択**であり、この形態の美点ではありません。
+
+スマホ側の実測コスト：
+
+| 項目 / Item | 実測値 / Reading |
+|---|---|
+| ゲートウェイの RSS / gateway RSS | 数十 MB 級 |
+| 待機時 CPU / idle CPU | 1% 未満、要求が来たときだけ起きます |
+| 端末全体の待機 / whole-device idle | ミリワット級（「実測した消費電力」を参照） |
+| バッテリーの役割 / role of the battery | 内蔵 UPS に相当：短時間の停電ではサービスが落ちません |
+
+代償も同じだけ正直に：
+
+| 代償 / Cost | 補足 / Note |
+|---|---|
+| 保守中の停止 / downtime while maintaining | 再起動や更新の間は落ちます。呼ぶ側に再試行が要ります |
+| 満充電のままのバッテリー / battery at full charge | 常時充電はセルを劣化させます。冷却と充電方針を決めておくこと |
+| 保守の結合 / coupled maintenance | スマホと同じ更新サイクルを共有します。壊れるときは一緒に壊れます |
+| 負荷時の発熱 / heat under load | 継続的な並行処理で暖まります。並行数とログ量に上限を置くこと |
+
+#### ルーターへ移すべきとき / When to move it to the router
+
+- 家の機器が増えたとき：ゲートウェイは「一台の付属品」から「家庭で共有する一つの口座」になります
+- スマホが長期間オフラインになるとき
+- 近年のルーターやソフトルーターに替えたとき：ARM64、512 MB–2 GB、コンテナかネイティブバイナリが動く
+
+**移行チェックリスト（クライアントは無変更）：**
+
+1. 新しいホストでも**同じ仮想アドレスと同じポート**を保つ——これが全クライアントの設定編集を不要にします
+2. ランタイムを入れ、アカウントと設定を移します（先に伏せ字化した控えを取ること）
+3. 24 時間併走させ、成功率と遅延を比べます
+4. クライアントの DNS／レコードを切り替え、旧ホストは一週間ロールバック用に残します
+5. ロールバックの引き金を先に決めます：エラー率の上昇か、初回トークン遅延の倍化で戻します
+
+#### 結論 / The conclusion
+
+「ルーターかスマホか」は好みの問題ではなく、四つの制約の関数です。**常時稼働とネットワーク上の位置ではルーターが勝り、余力と道具立てではスマホが勝ります。** この一台のルーターは両方を失っているので、本構成ではゲートウェイはスマホに置きます。ルーターを替えれば、同じ設定がそのまま丸ごと移り、クライアントは一行も直しません。
+
 ---
 ## デスクトップ側 agent との協調 / Cooperating with a desktop agent
 
@@ -1053,7 +1135,7 @@ WSL 側には systemd があるので、サービスの自動起動は通常の 
 |---|---|---|
 | 相手タスクの書き込み権限 | 制限付き書き込み | 全ディスクは渡さない。必要なら機械ごとに明示的に緩める。緩めた代償は自分で引き受ける |
 | ペアリング | オフ | オンにすると両端が同じコードを持ち、コードの合わない要求はその場で拒否される |
-| ペアリングコードの強度 | — | 平文ヘッダで運ばれる。誤って繋いできた見知らぬ機器は止められるが、**同じセグメントのパケット傍受は止められない** |
+| ペアリングコードの強度 | — | 平文ヘッダで運ばれる。誤って繋いできた見知らぬ機器は止められる。オーバーレイ経由ならリンク全体が暗号化されており、**裸のセグメントで直接繋ぐ場合に限り、同じセグメントの傍受は止められない** |
 | 状態ファイルの破損 | ペアリングを強制オン | 読み出せなければ締める側に倒れる。ファイルが壊れたからといって黙って開くことはない |
 | 一括停止 | — | LAN とインターネット組網は別々に止められる。即時反映され、そのまま持続する |
 
@@ -1080,11 +1162,353 @@ WSL 側には systemd があるので、サービスの自動起動は通常の 
 - **前々節（遠隔操作）**：人が機器に届く——網の層と SSH。
 - **前節（デスクトップ側 agent との協調）**：「agent が agent へ」を提起したが、まだ発想の段階。
 - **本節**：その発想を仕組みにする——発見、網を跨ぐこと、投げ渡し、返送、記録。
-- **次節（ホスト共存）**：単機に戻り、これらが日常のスマホとどう共存するかを扱います。
+- **次節（分散エージェント連携）**：常駐二台の間の四つのチャネル——オーバーレイ、SSH と転送、タスクチャネル、MCP ブリッジ——を扱います。
 
 網を一度組めば三つが揃います：**人がログインでき、agent が繋がり、タスクを互いに投げられる。** これは「マルチデバイス」が数台を寄せ集めることではなく、**それぞれに判断力を残したまま、必要なときだけ結果を交換する**ことでもあります。
 
 ---
+
+## 分散エージェント連携：リモート演算・四つのチャネル・MCP ツールブリッジ / Distributed agent interlink: remote compute, four channels and an MCP bridge
+
+前の二節は「人がどう他の機械に届くか」と「タスクがどう投げられるか」を扱いました。この節はその下の層を埋めます：**両方が常駐している二つのインスタンスの間に、実際に何が架かっているのか。** スマホ側のインスタンスを **C**、デスクトップ側を **W** と呼びます。どちらも主ではありません——C は「常にその場にいること、見えること、触れること、判断できること」で勝り、W は演算力、GPU、大きなファイルで勝ります。どちらも相手のツールを呼べ、方向はその時点のタスクが決めます。
+
+### なぜ「両方が常駐」で性質が変わるのか / Why "both resident" changes the nature of it
+
+| 形態 / Setup | 失敗の扱い / How failure is handled | 結果 / Consequence |
+|---|---|---|
+| ときどき繋ぐ / connect occasionally | 繋がらなければ次の機会に / retry some other time | チャネルは「使える資源」であり、インフラではない / the link is a resource, not infrastructure |
+| 両方が常駐 / both resident | 勝手に戻り、戻った後の意味も変わらない / it must come back by itself, semantics unchanged | チャネルがインフラになる：アドレスが安定し、自己修復し、状態が見える / the link becomes infrastructure: stable addresses, self-healing, observable |
+
+**したがって設計目標は「繋がる」から「自分で戻る」へ移ります。** 以下の四つのチャネルはそれぞれに再接続と生存確認を持ち、人が突いて回る必要はありません。
+
+### 層で見る詳細 · 図三の展開 / Layered detail: Diagram 3 expanded
+
+```
+C · スマホ（Android + Ubuntu chroot）
+├─ 入口    本機 DSH :3080（ホーム画面 / タイル / カプセル）。W のパネルを見るなら → 本機 :<fwd-b>（ループバックのみ、W:3080 へ転送）
+├─ ツール  MCP server :<mcp-port>（tun のみ）· 撮影 / 入力 / ファイル / シェル / センサー
+├─ タスク  mesh チャネル :<mesh-port>（token ヘッダ）· 投入 / スレッド / 結果 / ログ
+├─ モデル  ゲートウェイ :<gw-a> :<gw-b>
+├─ 記憶    実行時 / 文書 / 長期ストア
+└─ キーパー 起動リスト → watchdog 60s → 転送キーパー（flock + バックオフ）
+                 │
+                 │  EasyTier オーバーレイ（ノード間暗号化 · 穴あけ／中継）
+                 │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+                 │
+W · デスクトップ（Windows + WSL2）
+├─ 入口    本機 DSH :3080。C のパネルを見るなら → 本機 :<fwd-a>（ループバックのみ、C:3080 へ転送）
+├─ ツール  MCP server :<mcp-port>（tun のみ）· ビルド / GPU / 大容量ファイル / トランスコード
+├─ タスク  mesh チャネル :<mesh-port>（token ヘッダ）
+├─ アクセス sshd :<ssh-port>（鍵認証 · 送信元制限）
+├─ 記憶    三層（C とは独立）
+└─ キーパー systemd · アイドル停止なし · ミラーリングされたネットワーク
+```
+
+**これは四つの競合する設計ではなく、一本の回線上の四つの能力です。** ① が無ければ、残り三つには語るべきアドレスがありません。② が無ければ、壊れたときに人が中へ入れません。③ が無ければ、すべてのタスクを一歩ずつ打ち込むことになります。④ が無ければ、「向こう側のあの特定の能力が要る」たびに専用スクリプトを書くことになります。
+
+### 四つのチャネルはそれぞれ何を担うか / What each channel is for
+
+| # | チャネル / Channel | 運び手 / Carrier | 典型的なポート / Typical port | 認証 / Auth | 失ったとき / On loss |
+|---|---|---|---|---|---|
+| ① | オーバーレイ / overlay | L3 の仮想サブネット / an L3 virtual subnet | — | オーバーレイ自身のノード鍵 / the overlay's own node keys | キーパーがバックオフ付きで再接続 / keeper reconnects with backoff |
+| ② | SSH と転送 / SSH and forwards | 人のログイン、コンソール転送 / human login, console forwarding | `:<ssh-port>` · `:<fwd-a>` · `:<fwd-b>` | 片側ごとに一つの鍵、送信元を制限 / one key per side, source-restricted | 転送キーパーが再接続 / forward keeper reconnects |
+| ③ | タスクチャネル / task channel | 投入、スレッド、結果、ログ / dispatch, threads, results, logs | `:<mesh-port>` | `X-Dsh-Mesh-Token` | 待ち行列に入れるか、明示的に失敗する / queue or fail explicitly |
+| ④ | MCP ブリッジ / MCP bridge | `tools/list` · `tools/call` · ファイルダウンロード / file download | `:<mcp-port>` | 同じ token / the same token | 大きな音で失敗し、決して黙って降格しない / fail loudly, never silently downgrade |
+
+### チャネル一 · まず安定したアドレス / Channel 1 · a stable address first
+
+跨機設計で最初に死ぬのはサービスではなく**アドレス**です。WiFi の切り替え、DHCP の更新、WSL の再起動——どれも「前回の IP」を無効にします。直し方は一つだけ：**アドレスは LAN ではなくオーバーレイに配らせる。**
+
+- 各ノードは一つの網に参加し、物理的な網が変わっても生き残る固定の仮想 IPv4 を得ます
+- ノードは**名前**で互いを呼び、設定に IP を直書きしません
+- ノードは出入りしても他に影響しません：W の電源が落ちても C は動き続け、落ちるのはそのチャネルだけです
+- 生存判定は「仮想アドレスに届き、ポートが応答する」ことで、「前に見かけた」ことではありません
+
+**それでもアドレスが動くとき。** プロセスは起動時に指定されたインタフェースから IPv4 を**その場で読み**、取れればそこに束縛し、取れなければループバックへ退きます——`0.0.0.0` に束縛して運試しをするより、その回だけ使えないほうがましです。この規則は第四のチャネルでもう一度現れます。露出面の主幹スイッチだからです。
+
+### チャネル二 · SSH：人の後門と、コンソールの転送 / Channel 2 · SSH: a human back door, and consoles forwarded
+
+ここでの SSH は単なる遠隔ログインではありません。三つの仕事があります：
+
+1. **人の後門** — 何かが壊れたとき、自己修復を待たずに入ってプロセス・ポート・ログを見る
+2. **コンソール転送** — 両端の Web コンソールはループバックだけを待ち受けます。向こうのパネルを見るには、それをインタフェースに束縛するのではなく**転送**して手元のループバックへ引き込みます
+3. **ファイルと単発コマンド** — タスクチャネルを占領すべきでない小さな転送と単発のコマンド
+
+| 項目 / Item | 実際のやり方 / Practice |
+|---|---|
+| 待ち受け / listen | 仮想サブネットから届く範囲にだけ束縛し、公開側には出さない |
+| 認証 / auth | 方向ごとに**専用の**鍵（普段使いの鍵ではない）。`authorized_keys` は送信元で制限 |
+| 転送ポート / forward ports | `:<fwd-a>` と `:<fwd-b>` はどちらも `127.0.0.1` だけに束縛し、仮想アドレスには束縛しない / both bind `127.0.0.1` only, never the virtual address |
+| コンソール / console | 両側とも `127.0.0.1` に束縛。向こうのコンソールへは `-L` で届く |
+| 維持 / keep-alive | キーパーがロックを持ち、バックオフ付きで再接続。端末とは切り離す |
+| 生存確認 / liveness | `/proc/<pid>/cmdline` と `comm` を読む。`pgrep -f` ではない |
+
+**コンソールを実インタフェースに束縛してはいけない理由。** そのポートは agent 全体を動かします——機械の完全な制御と等価です。サブネットに束縛すれば、そのサブネットに届くものすべてに制御を渡すことになります。ループバック + 転送なら、**鍵を持ち、自分から接続を起こした相手だけ**に渡ります。これはこの設計全体で最も譲れない規則です。
+
+**転送は両方向に走ります。** C は W のパネルを、W は C のパネルを必要とします：方向ごとに一つのトンネル、一つの鍵、一人のキーパーです。どちらかが再起動しても死ぬのはそのトンネルだけで、もう一方は動き続けます——**双方向は対称ではない。二本の脚は独立です。**
+
+### チャネル三 · コンテキストを焼かずに仕事を投げる / Channel 3 · dispatching without burning context
+
+仕組みは前節で扱いました。常駐が加えるのは三つの規律です：
+
+| # | 規律 / Rule | 理由 / Why |
+|---|---|---|
+| 1 | **仕事ごとに一つのスレッド id を使い回す** / reuse one thread id per job | 向こう側は前の回を覚えているので、二回目に背景を述べ直す必要がない / the far side remembers earlier rounds; round two need not restate the background |
+| 2 | **訂正・取り消し・損切りは新しいスレッドを開く** / corrections, cancellations and stop-losses open a new thread | 古いスレッドの中で遅れて届いた取り消しは「まだ有効」と読まれる / a late cancellation inside an old thread gets read as "still valid" |
+| 3 | **一つのペイロードには上限がある（およそ二千文字）** / payloads are capped (roughly two thousand characters) | 長い説明は切り捨てられ、向こうはその半分を実行する / long descriptions get truncated and the far side executes half of it |
+
+**二番目が実際に人がつまずくところです。** 本機での実測例：古いスレッドの中で取り消しを送ったところ、向こうは誰かが気づくまで元の仕事を三十分以上走らせ続けました。**結論：訂正の類は必ず新しいスレッドを開き、その一行目に「前のスレッドは無効、実行を止めよ」と書きます。**
+
+**大きなペイロードをタスクチャネルに押し込まないこと。** ここは指示と結果のためのもので、ギガバイト級の成果物はファイル端点（チャネル四）か `rsync` を通します。さもなければ切り捨てられるか、向こうのメモリを食い潰します。
+
+### スマホがビルドを持てないとき：リモート演算 / When the phone cannot hold the build
+
+これは「気軽にデスクトップを借りる」話ではなく、この形態で最も厳しい要件です：**スマホは判断し検証できますが、大きなビルドは本来その仕事ではありません。** メモリのピーク、全コアのスループット、熱の上限、持続的な書き込み——四つのうち少なくとも三つでスマホは負けます。
+
+| タスク / Task | スマホで可能か / Feasible on the phone | 本当のボトルネック / Real bottleneck | デスクトップでは / On the desktop |
+|---|---|---|---|
+| 大規模 C/C++（カーネル、ネイティブライブラリ、AOSP モジュール）/ large C/C++ (kernel, native libs, AOSP modules) | 不可 / no | 20 GB 級のピーク、数時間の全コア稼働 / 20 GB-class peaks, hours of all-core work | 30–90 min |
+| マルチモジュール JVM（Gradle）/ multi-module JVM (Gradle) | ぎりぎり、しかも熱で絞られる / barely, and it throttles | ビルドデーモンだけで 3 GB 以上を食う / the build daemon alone eats 3 GB+ | 5–15 min |
+| Rust とクロスビルド / Rust and cross builds | 動くが遅い / runs, slowly | 依存のダウンロードとビルドキャッシュ / dependency downloads and build caches | 2–10 min |
+| 大容量ファイルのリバースエンジニアリング / large-file reverse engineering | 1.5 時間級、しかも熱くなる / ~1.5 h and it gets hot | ヒープサイズと CPU 時間 / heap size and CPU time | はるかに速い / much faster |
+| トランスコード、画像の一括処理 / transcoding, batch images | 動くが苦しい / runs, struggles | 使えるハードウェアエンコード経路がない / no usable hardware encode path | GPU 加速 / GPU-accelerated |
+| GB 級の成果物 / GB-scale artefacts | ストレージと書き込み寿命の両方が効く / storage and write endurance both count | 持続的な書き込み増幅 / sustained write amplification | ディスクは安い / disks are cheap |
+
+**三つの引き金。どれか一つでも当てはまれば投げます：**
+
+1. **メモリのピークがスマホの空きを超える** — 「遅い」ではなく「絶対に終わらない」
+2. **十分を超え、しかもその間スマホを使いたい** — 熱による絞りが十分を四十分に変えます
+3. **成果物が空きストレージより大きい** — 入らなければ入らない
+
+#### 投げるテンプレート / The dispatch template
+
+```
+Goal:    何をビルドし、成果物をどのディレクトリへ置くか
+Env:     どのツールチェーン、どのバージョン、どの環境変数
+Limits:  /work/<job> の下だけに書く。既存のプロジェクトとグローバルキャッシュは触らない
+Accept:  終了コード + 成果物一覧（パス、サイズ、ハッシュ）+ ログ末尾 100 行を返す
+Failure: 生のエラーの先頭 200 行を貼る。依存を変えたりダウングレードしたりしない
+```
+
+人が落としがちなのは**受け入れ条件**と**失敗時**の二行です。結果は具体的です：向こうは「終わった」と言うのに成果物のパスが来ない。あるいは失敗して勝手に依存を変え、二回目の実行は思っているバージョンではない。**投げるのは願いではなく、受け入れ条件付きの委託です。**
+
+#### 全経路：リモートビルド一回 / The full path: one remote build
+
+```
+C 判断：ここはメモリが足りない、投げる
+  ▼  投入（スレッド + 四段のテンプレート）
+W 受信 → 自分でビルドを開始 → 一度失敗 → 再試行 → 成功
+  ▼  返送：exit 0 · 成果物 /work/job-1203/out.tar · 12.4 MB · sha256:…
+C ファイル端点から分割ダウンロード → サイズとハッシュを検証 → 前回の成果物と差分を取る
+  ▼  あなた：「入れて試して」
+C 成果物をスマホ側の検証環境へ押し込む → スモークテストを一周 → 通る
+  ▼  結論を記憶へ：このビルドがどう作られたか、どこで詰まったか
+```
+
+**二点に注意：** 成果物は**タスクチャネルを通りません**（あれは指示のためです）——ファイル端点か `rsync` を通ります。そして**検証はスマホ側に残ります**——スマホが実際の使い方に最も近く、デスクトップは産出だけを担います。
+
+#### SSH で直接走らせない理由 / Why not just SSH and run it
+
+| やり方 / Approach | 向くもの / Fits | 向かないもの / Does not fit |
+|---|---|---|
+| 直接 SSH / direct SSH | コマンド一つ、出力一行 / one command, one line of output | 多段ビルド、再試行、数百行のログ / multi-stage builds, retries, hundreds of log lines |
+| 投入 / dispatch | 目標が明確で、過程を自律に任せられる / clear goal, process can be autonomous | ミリ秒の往復、一歩ずつの確認 / millisecond turnarounds, step-by-step confirmation |
+
+**ビルドは自然に後者です。** 失敗し、再試行し、数百行のログと中間生成物を出します。それをすべてスマホのコンテキストへ引き戻すのは、節約した演算を燃やしたコンテキストに交換することです。
+
+### チャネル四 · MCP ブリッジ：能力をツールにする / Channel 4 · the MCP bridge: capability as tools
+
+#### なぜこの層が要るのか / Why this layer exists
+
+これが無ければ、C が W の GPU を欲しがるたびに専用スクリプトが一つ、W が C からスクリーンショットを欲しがるたびにまた一つ。**両側に N の能力があれば N×M 本のスクリプトができます。** MCP は「向こう側にできること」を一つのツール一覧に畳みます：列挙、呼び出し、返却——意味は固定です。
+
+| 側 / Side | 出すもの / What it exposes | 読み取り専用か書き込みか / Read-only or writable |
+|---|---|---|
+| C（スマホ）/ C (phone) | スクリーンショット、ビュー木、タップと入力、ファイル IO、シェル、通知、センサー / screenshots, view tree, taps and input, file IO, shell, notifications, sensors | 撮影と読み取りは読み取り専用。タップと書き込みは別のツール / capture and reads are read-only; taps and writes are separate tools |
+| W（デスクトップ）/ W (desktop) | ビルド、GPU 推論、一括トランスコード、大容量ファイルの索引、OCR / builds, GPU inference, batch transcoding, large-file indexing, OCR | 成果物は取り決めたディレクトリに落ち、ツールはパスを返す / artefacts land in agreed directories, tools return paths |
+
+**共有の規則：ツール名はローカルのパスを漏らさず、引数は取り決めたディレクトリ内の相対パスだけを運びます。** 向こう側は呼び出し側を壊さずに機械やディレクトリを変えられます。
+
+#### 束縛：トンネルのインタフェースだけ / Binding: the tunnel interface only
+
+```
+start ─▶ MCP_BIND_IFACE で指定されたインタフェースから IPv4 を読む
+           ├─ 見つかった ─▶ そのアドレスに束縛
+           └─ 見つからない ─▶ 127.0.0.1 に束縛（この回は使えないが、露出もしない）
+```
+
+三つの禁止：`0.0.0.0` は決して使いません（物理セグメントとホスト上のすべてに露出します）。公開アドレスも使いません（前提は公開ポートゼロです）。「前回の IP」も使いません（動いた後では古い値が死んだインタフェースに束縛され、見た目は正常なまま起動に失敗します）。
+
+#### 認証：同じ token を使い回す / Auth: reuse the same token
+
+| 項目 / Item | 実際のやり方 / Practice |
+|---|---|
+| ヘッダ / header | `X-Dsh-Mesh-Token: <secret>`、タスクチャネルと同じ秘密 |
+| リンク / link | ヘッダは平文だが、その下の回線はオーバーレイが暗号化している / the header is plaintext, but the link under it is encrypted by the overlay |
+| 送信元 / source | 秘密を持つノードだけ。匿名モードはありません |
+| ローテーション / rotation | 交代後は両側のキーパーを再起動します。古い接続は切れます |
+| 監査 / audit | 呼び出しごとに：送信元、ツール、所要時間、結果コード |
+
+**MCP に別の資格情報を用意しない理由。** 二つ目の資格情報は、二つ目の同期ずれの種です。タスクチャネルとブリッジは同じ仮想サブネットの内側からしか呼ばれないので、**一つの秘密と一つの網**がすでに最小の面です。
+
+#### 一つのインスタンス、一つのロック / One instance, one lock
+
+ブリッジは単一インスタンスです。二つのプロセスが一つのポートを競合すると、負けた側は「起動した」ように見えたまま何にも束縛されず、呼び出し側は存在しないサービスと話すことになります。そこでファイルロックです：起動時に `flock` を取り、失敗したら「すでにインスタンスが動いている」と言って終了します。ロックはプロセスと共に生きて死にます。**動いている間にロックファイルを消してはいけません**——消すと二つ目のインスタンスがポートを奪えます。
+
+#### 大きなペイロード：ファイル端点 / Large payloads: the file endpoint
+
+JSON-RPC の中に Base64 を入れるのは間違いです：三分の一ほどバイトが増え、単一メッセージの上限で切り捨てられます。したがってツールは**パスと要約を返し**、成果物は HTTP で運びます：
+
+```
+GET /file?name=<相対パス>
+  ├─ パスは許可ディレクトリの内側に留まること。絶対パスも `..` も不可
+  ├─ 読み取り専用。既存のファイルを上書きしない
+  └─ 大きすぎる要求は実際のサイズを添えて拒否する
+```
+
+**一行で言えば：指示は JSON で、成果物は端点で、混ぜない。**
+
+#### 失敗の意味論 / Failure semantics
+
+ブリッジは**決して黙って降格しません**：向こう側に届かなければ、手元で静かに劣った仕事をするのではなく「届かない」と報告します。理由は実務的です——**劣化した結果は正しく見えます**。誰かが気づく頃には記憶にも結論にも入っていて、後始末のほうが明示的な失敗一回よりはるかに高くつきます。
+
+### 外から互いを直す / Repairing each other from the outside
+
+二つの常駐インスタンスの最も実用的な利益は演算ではなく**冗長性**です：片側の agent が起動しないとき、もう片側が外から扉を開けられます。前提は三つ——入る道（SSH）、サービスを起こす方法を知っていること（起動リスト）、何を変えたかの記録（タスクログ）。
+
+| 故障 / Fault | どこから直すか / Fixed from | どう直すか / How | 境界 / Limit |
+|---|---|---|---|
+| chroot が起動しない、依存が壊れた / chroot will not start, broken deps | W → C | ログインし、起動ログを読み、依存を戻し、サービスを起こす / log in, read the boot log, restore deps, start services | Android のパーティションには触れない / never touch Android partitions |
+| ゲートウェイが死んだ / gateway dead | W → C | プロセス、ポート、上流を見て、再起動する / check process, port, upstreams; restart | C に起動リストが要る / needs the boot list on C |
+| 転送が死んでパネルに届かない / forwards dead, panel unreachable | どちらからでも / either side | キーパーを殺し、ロックを掃除し、再起動する。まず読み取り専用の確認から / kill keeper, clear lock, restart; read-only checks first | 生きたロックを消さない / do not delete a live lock |
+| WSL が停止し、ノードが消えた / WSL suspended, node gone | C → W | 投入か SSH で起こす。ユニットを見る / wake by dispatch or SSH; check units | Windows 側のホストが協力すること / the Windows host must cooperate |
+| ビルドの依存が壊れた / broken build deps | C → W | MCP かタスクチャネルで修復スクリプトを走らせる / run a repair script over MCP or the task channel | Windows 側のホストには触れない / never touch the Windows host |
+| token の期限切れ、時計のずれ / expired token, clock drift | どちらからでも / either side | 時計を合わせ、交代し、両側のキーパーを再起動する / sync clocks, rotate, restart both keepers | 交代時刻を記録する / record the rotation time |
+
+**修復の四つの規律：**
+
+1. **まず読み取り専用の診断。** 三つのコマンドで何が悪いか分かるなら、再起動から始めないこと
+2. **直すのは実行環境であって、相手のデータではない。** 依存を戻すのはよい。プロジェクトを消すのはよくない
+3. **あらゆる修復は記録を残す**：誰が、どのファイルを、どの検証コマンドで、結果はどうだったか
+4. **修復スクリプトも同じ暗号化された回線を通る。** 第三者の踏み台も、一時的に開けた公開ポートも使わない——**境界は火事のときに一番破りやすいから、あらかじめ固めておく必要があります**
+
+**実際の方向感覚：** スマホが壊れればデスクトップが待機コンソールになり、デスクトップが壊れればスマホがなります。両方が同時に壊れるのはどちらか一方よりはるかに稀で、原因もまず重なりません——片方は Android の更新、もう片方は Windows のスリープです。**だからこそ、常駐二台は「常駐一台 + 管理下の端末の山」に勝ります。**
+
+### 機器をまたぐツール呼び出し一回、端から端まで / One cross-machine tool call, end to end
+
+```
+あなた（スマホ）：「この画像の束をデスクトップの GPU で回して」
+  ▼
+C の agent：手元では不適と判断 → W のツールを選ぶ
+  ▼
+C ── tools/call(gpu_batch, {dir: "inbox/2026-12", out: "out/1203"}) ──▶ W:<mcp-port>
+  ▼
+W：token とパスを検証 → 自分のプロセスで GPU を回す → 成果物を書く
+  ▼
+W ── {count, out_dir, summary} を返す ──▶ C
+  ▼
+C ── GET /file?name=out/1203/summary.json ──▶ W        （分割ダウンロード）
+  ▼
+C：結果を記憶に書く → 「完了、重複は 37 組」
+  ▼
+W：プロセス終了、VRAM 返却（必要時に起動し、終われば解放）
+```
+
+**最後の一行に注意。** ツール呼び出しは常駐サービスではありません：GPU はこの呼び出しの間だけ保持され、終了時に解放されます。**能力は常駐するが、占有はしない。** この二つを混同すると、忘れられたプロセスが一つのデスクトップに居座り続けます。
+
+### 一つの暗号化された網の、五つの使い方 / Five uses of one encrypted overlay
+
+別に書き出しておく価値があります。この層は五つのことを同時に運ぶので、人は五つの別々の積み重ねだと思い込みます。**実際には一本の回線の五つの使い方です：**
+
+| # | 使い方 / Use | プロトコルと形 / Protocol and shape | チャネル / Channel | 認証 / Auth | 典型例 / Typical case |
+|---|---|---|---|---|---|
+| 1 | **token の呼び出しとデータ転送** / token calls and data transfer | HTTP JSON と分割ダウンロード / HTTP JSON plus chunked download | タスクチャネル、ファイル端点 / task channel, file endpoint | `X-Dsh-Mesh-Token` | 投入、結果、GB 級の成果物 / dispatch, results, GB-scale artefacts |
+| 2 | **ゲートウェイの相互接続** / gateway interlink | OpenAI 互換の `/v1` / OpenAI-compatible `/v1` | ゲートウェイのポート / gateway port | 呼び出し元ごとに一つの API キー / one API key per caller | デスクトップがスマホの枠を使い、スマホがデスクトップのローカルモデルを使う / desktop uses the phone's quota; phone uses the desktop's local model |
+| 3 | **MCP の相互呼び出し** / MCP mutual calls | JSON-RPC `tools/list` · `tools/call` | MCP ポート / MCP port | 同じ token / the same token | GPU、ビルド、撮影、ビュー木 / GPU, builds, capture, view tree |
+| 4 | **SSH の双方向** / SSH both ways | SSH と転送 / SSH and forwards | `:<ssh-port>` | 方向ごとに一つの鍵 / one key per direction | 障害調査、単発コマンド、コンソール転送 / troubleshooting, one-off commands, console forwarding |
+| 5 | **相互修復** / mutual repair | 1 と 4 の混合 / a mix of 1 and 4 | SSH とタスクチャネル / SSH and the task channel | 鍵と token / keys plus token | 片側が落ちたら、もう片側が直す / one side down, the other fixes it |
+
+#### 暗号化と穴あけはそれぞれ何を担うか / What encryption and traversal each cover
+
+| 層 / Layer | 解くもの / Solves | 解かないもの / Does not solve |
+|---|---|---|
+| **オーバーレイ / overlay** | NAT 越え（穴あけ、通らなければ中継）、ノード間の回線暗号化、固定の仮想アドレス / NAT traversal (hole punching, relay on failure), link encryption between nodes, fixed virtual addresses | どのポートを誰が呼べるか——それはアプリケーション層 / who may call a port — that is the application layer |
+| **アプリケーション / application** | token、鍵、送信元制限、トンネルインタフェースだけへの束縛 / tokens, keys, source restriction, binding the tunnel interface only | 回線レベルの傍受——それはネットワーク層 / link-level interception — that is the network layer |
+
+**覚えておく価値のある二文：暗号化は認可ではなく、穴あけは公開ポートではありません。** オーバーレイが解くのは到達性、token と鍵が決めるのは権限、束縛が決めるのは露出です（トンネルインタフェースだけ——`0.0.0.0` は決して、公開側も決して）。
+
+#### ポート転送ではだめな理由 / Why not port forwarding
+
+| やり方 / Approach | 露出 / Exposure | 失敗の形 / Failure mode |
+|---|---|---|
+| 公開 IP + ポート転送 / public IP plus port forwarding | インターネット全体が試せます。スキャナは毎日試します / the whole internet can try; scanners try daily | 弱い資格情報が一つあれば侵害 / one weak credential is a breach |
+| 第三者のトンネルサービス / third-party tunnel service | 通信が他人の機械を横切ります / traffic crosses someone else's box | 事業者が止める、絞る、遮断される / the vendor shuts down, throttles, or gets blocked |
+| オーバーレイ + アプリ層認証 / overlay plus app-layer auth | 鍵を持つノードだけが届きます / only nodes with keys can reach | ノードが落ちて、再接続して、戻ります / a node drops, reconnects, resumes |
+
+**三行目は「より安全なポート転送」ではなく、前提を入れ替えています：ネットワークの境界を信頼できると仮定しない、という前提です。** すべての接続が認証を通り、各サービスはあるべきものだけを待ち受け、網全体を一つの操作で切れます——どれもポート転送にはできません。
+
+#### 一行で / In one line
+
+**穴あけが道を見つけ、暗号化が道を見えなくし、token と鍵が門口の合言葉を確かめ、束縛が扉をどの壁に付けるかを決めます。** 四つの仕事、四つの持ち主。一つ欠ければ、この相互接続は成立しません。
+
+### 切断・再起動・アドレスの漂流 / Disconnects, reboots, address drift
+
+| 故障 / Fault | 症状 / Symptom | 復旧 / Recovery | 確認 / Verify |
+|---|---|---|---|
+| オーバーレイが落ちた / overlay down | 仮想アドレスに届かない / virtual address unreachable | キーパーが再接続、バックオフは 5 秒から 5 分 / keeper reconnects, backoff 5 s to 5 min | `ping <virtual-ip>`、続いてノード一覧 / `ping <virtual-ip>`, then the node list |
+| トンネルが落ちた / tunnel down | 手元の転送ポートが死んでいる / local forward port dead | キーパーが再接続。鍵はそのまま / keeper reconnects; keys untouched | 手元の `curl` が向こうのページを返す / local `curl` returns the far page |
+| ブリッジが終了した / bridge exited | `tools/call` が接続拒否 / `tools/call` gets connection refused | 監督者が再起動。flock が二重起動を防ぐ / supervisor restarts it; flock prevents doubles | ポートがトンネルアドレスに束縛され、`0.0.0.0` ではない / port bound to the tunnel address, not `0.0.0.0` |
+| 向こう側が再起動した / far side reboots | しばらく全断 / total outage for a while | 起動リストがサービスを立ち上げ、呼び出し側は再試行 / boot list brings services up; callers retry | スレッドは無傷、古い結果も取り出せる / thread intact, old results fetchable |
+| アドレスが漂流した / address drift | プロセスは動くが、違う場所に束縛 / process up, bound wrong | 起動時にインタフェースのアドレスを読み、取れなければループバック / read the interface address at start, fall back to loopback | `ss -lntp` に束縛先が出る / `ss -lntp` shows the bound address |
+
+**起動順は問いません。** どちらが先でも構いません：先に起きた側は待ち、もう片方が起きれば届くようになります。**順序への非依存は固い要件です**——「こっちを先に起動して」が必要なものはインフラではありません。
+
+### ポート対応表と自己点検 / Port map and self-check
+
+```sh
+# 1. オーバーレイ：ノードが居るか、アドレスが正しいか
+easytier-cli node | grep -E '<c-name>|<w-name>'
+
+# 2. 露出：MCP とタスクのポートがトンネルアドレスにだけ出ているか
+ss -lntp | grep -E ':(<mcp-port>|<mesh-port>)'
+#    期待: 10.<a>.<b>.<c>:<mcp-port> ... であり、0.0.0.0 や *:<mcp-port> ではない
+
+# 3. 認証：token 無しは拒否されること
+curl -s -o /dev/null -w '%{http_code}\n' http://10.<a>.<b>.<w>:<mcp-port>/tools/list
+#    期待: 401
+
+# 4. ツール一覧：token があれば列挙できること
+curl -s -H "X-Dsh-Mesh-Token: <secret>" http://10.<a>.<b>.<w>:<mcp-port>/tools/list | head
+
+# 5. 単一インスタンス：ロックを持つプロセスがちょうど一つ
+ls -l /run/<bridge>.lock && ps -o pid,args -p "$(cat /run/<bridge>.lock)"
+#    ロックファイルに pid が無い場合は、fuser か ss -lntp で持ち主を探す
+```
+
+**端点のパスは実装次第です**——上の `/tools/list` は一例で、実際に公開しているパスを使ってください。判定基準は「token 無しで 401、あれば 200」であって、パス名ではありません。
+
+**チェックリストの値打ちは実行そのものではなく、次に壊れたときの証拠があることです。** この五行がすべての層を覆い、どこで落ちたかが故障箇所を教えてくれます。
+
+### 境界と規律 / Boundaries and discipline
+
+| 項目 / Item | 既定 / Default | 補足 / Note |
+|---|---|---|
+| 自分の機器だけ / own devices only | 固い / hard | この網に入るのはあなたのスマホ、デスクトップ、サーバーだけ / this mesh holds only your phone, desktop and server |
+| 匿名の呼び出し / anonymous calls | なし / none | 両方のチャネルが一つの token を共有します。認証なしの切り替えはありません / both channels share one token; there is no no-auth switch |
+| 書き込み系のツール / writable tools | 明示した名前だけ / explicit names | 読み取りと撮影は別のツール。書き込みは呼ぶ前に見えます / reads and captures are separate tools; a write is visible before it is called |
+| 大きなペイロード / large payloads | ファイル端点 / file endpoint | 許可ディレクトリだけ、絶対パスなし、`..` なし / whitelisted directories only, no absolute paths, no `..` |
+| 結果の重い操作 / consequential actions | 人に残す / left to the human | データの削除、システム設定の変更、本番サービスの操作には「まず止まって聞け」を指示に書く / deleting data, editing system config, touching production services must carry "stop and ask" in the instruction |
+
+**三つの固い規則：** 能力は共有しますが、権限は共有しません。壊れたチャネルは黙って取り繕わず、大きな音で失敗します。そしてブリッジは公衆インターネットに触れず、`0.0.0.0` に束縛せず、認証なしでは動きません——例外も、「一時的に開ける」という抜け道もありません。
+
+### 前後の節との関係 / How it fits
+
+- **二節前（遠隔操作）**：人が機器に届く——網と SSH。本節はそれを双方向へ広げます。
+- **前節（多設備 harness 協調）**：タスクがどう手渡されるか。本節は能力がどう直接呼ばれるかを足します。
+- **本節**：チャネルごとの再接続、束縛、認証、失敗の意味論——「繋がる」を「当てになる」に変えます。
+- **次節（ホスト共存）**：単機に戻り、これらが日常のスマホとどう共存するかを扱います。
+
+網を一度組めば四つが手に入ります：**安定したアドレス、人のための後門、タスクチャネル、ツールブリッジ。** デモとインフラの違いは、まさに上の四つの列——束縛、認証、単一インスタンス、失敗の意味論です。
 
 ## ホストとの共存設計 / Host coexistence design
 
@@ -1127,6 +1551,7 @@ WSL 側には systemd があるので、サービスの自動起動は通常の 
 
 - **共存調整を行う前は**、一部の金融系アプリが正常に起動しないことがあります。§4 の三つの判断はまさにこれを解決するためのもので、終われば通常どおり使えます。ただし結果は機種・OS バージョン・アプリのバージョンによって異なるため、**ご自身で検証してください**。未検証の端末で日常の主用をいきなり置き換えないでください / **Before coexistence tuning**, some finance apps may refuse to start. Once §4 is done they work normally — but results vary by model, OS version and app version. **Verify yourself.**
 - 保守は自分の仕事です。カーネル互換性、依存関係の管理、メモリの回収、すべて / Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
+- 二台目の常駐インスタンスは、二つ目の更新経路・鍵セット・token ローテーションを意味します。マシン間リンクは故障面が増えるため、自己点検と記録は任意ではありません / A second resident instance means a second upgrade path, key set and token rotation; the cross-machine link adds failure surface, so self-checks and logs are not optional
 - 前例がほとんどないため StackOverflow に答えはありません。すべて自分で切り分けます / Rarity means no StackOverflow answers — you debug everything yourself
 - **文鎮化しうる端末です。** メイン機では試さず、予備機で復旧手順を一度自分で踏んでおいてください / **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
 
@@ -1996,7 +2421,11 @@ holder がいないのに 3080 が待ち受けているなら、あなたの chr
 
 **Q: なぜ PC を使わないのか？ / Why not a PC?**
 
-形態の自由：算力が足りなければ編成し、画面が小さければリモートする。ポケットのホストは、机の上のホストより、より多くの場面に居合わせます。
+二択ではありません。スマホは「居合わせ・判断・確認」を担い、**重い仕事はデスクトップへ渡します**——ビルド、コンパイル、GPU 推論、バッチ処理——成果物はスマホに戻して検証します。二台の常駐インスタンスが互いのツールを呼ぶ話は「分散エージェント連携」の章にあります。
+
+**Q: 二台の間には何を架けるのか？ / What has to be strung between two machines?**
+
+暗号化オーバーレイと四つのチャネルです：タスクチャネル（投入と返却）、MCP ツールブリッジ（能力の相互呼び出し）、SSH（人が入る後門・コンソールの相互転送）、ポート転送。加えて二つの規律：トンネル用インターフェースにだけバインドすること、自分の機器だけを繋ぐこと。
 
 **Q: 量産「AI スマホ」との違いは？ / How is this different from commercial "AI phones"?**
 

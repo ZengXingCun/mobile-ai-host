@@ -6,7 +6,7 @@
 
 [简体中文](README.md) | **English** | [日本語](README.ja.md) | [한국어](README.ko.md) | [Русский](README.ru.md)
 
-This repository documents the architecture and criteria of this self-built setup — documentation only, no executable tools.
+This repository documents the architecture and criteria of this self-built setup, with **two cores**: one phone turned into a complete AI host, and **a distributed interlink between resident instances** (remote compute, gateway interlink, MCP, and mutual repair). Documentation only, no executable tools.
 
 ---
 
@@ -32,27 +32,28 @@ Organised as **what it is → what you do with it → how to build it → refere
 | 7 | [Remote control](#remote-control-the-phone-as-a-pocket-ops-terminal) | router, server, NAS |
 | 8 | [Cooperating with a desktop agent](#cooperating-with-a-desktop-agent) | work from bed |
 | 9 | [Multi-device harness cooperation](#multi-device-harness-cooperation-dispatching-work-to-each-other) | dispatch without a LAN |
+| 10 | [Distributed agent interlink: remote compute, four channels and an MCP bridge](#distributed-agent-interlink-remote-compute-four-channels-and-an-mcp-bridge) | both directions between two resident instances |
 
 ### III · How to build it
 
 | # | Section | In one line |
 |---|---|---|
-| 10 | [Host coexistence design](#host-coexistence-design) | making it a daily phone |
-| 11 | [Measured power profile](#measured-power-profile) | current by scenario |
-| 12 | [The costs (honest)](#the-costs-honest) | the honest side |
-| 13 | [Build walkthrough](#build-walkthrough) | eight-step skeleton |
-| 14 | [Full deployment walkthrough](#full-deployment-walkthrough) | zero-to-one with verification |
-| 15 | [Build notes](#build-notes) | where each step breaks |
+| 11 | [Host coexistence design](#host-coexistence-design) | making it a daily phone |
+| 12 | [Measured power profile](#measured-power-profile) | current by scenario |
+| 13 | [The costs (honest)](#the-costs-honest) | the honest side |
+| 14 | [Build walkthrough](#build-walkthrough) | eight-step skeleton |
+| 15 | [Full deployment walkthrough](#full-deployment-walkthrough) | zero-to-one with verification |
+| 16 | [Build notes](#build-notes) | where each step breaks |
 
 ### IV · Reference
 
 | # | Section | In one line |
 |---|---|---|
-| 16 | [FAQ](#faq) | three questions |
-| 17 | [Live evidence](#live-evidence) | live readings |
-| 18 | [A recorded run](#a-recorded-run) | moving evidence: a checker and a real app |
-| 19 | [On links and sharing](#on-links-and-sharing) | why links are sparse |
-| 20 | [Contact](#contact) | Issues first |
+| 17 | [FAQ](#faq) | four questions |
+| 18 | [Live evidence](#live-evidence) | live readings |
+| 19 | [A recorded run](#a-recorded-run) | moving evidence: a checker and a real app |
+| 20 | [On links and sharing](#on-links-and-sharing) | why links are sparse |
+| 21 | [Contact](#contact) | Issues first |
 
 ---
 
@@ -133,7 +134,32 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 
 > **`:<gw-a>`, `:<gw-b>` and `10.<a>.<b>` in the diagram are placeholders.** Ports and subnets are yours to choose in config — anything works as long as both ends agree. They are masked here because real ports and subnets are environment fingerprints: they add no reference value to the reader, and can be matched against.
 
-### Joining the two
+### Diagram 3 · four channels between two resident instances
+
+```
+C · phone (resident, with you)
+├─ tools   local actions · virtual display · capture
+├─ models  gateway :<gw-a> :<gw-b>
+└─ memory  runtime / documents / long-term store
+        │
+        │  1  overlay (encrypted · NAT traversal · fixed address)
+        │  2  SSH + port forwards (a human back door, consoles)
+        │  3  task channel (token · thread reuse · results)
+        │  4  MCP bridge (capability as tools · artefacts over HTTP)
+        │
+        │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+        │
+W · desktop (resident, compute)
+├─ tools   builds · GPU · large files · transcoding
+├─ models  local model (optional)
+└─ memory  three tiers (independent of C)
+```
+
+**This diagram answers "what is actually between the two boxes".** **C = the phone-side resident instance, W = the desktop-side one**; 1–4 are four capabilities on one link, not four competing designs — the details are in the "Distributed agent interlink" section.
+
+**"Local model (optional)" on the W side means the desktop can run a model service of its own (port notation depends on your setup); the two gateways on the C side keep the earlier notation.** Both sides may host one — which is exactly what "use whichever quota fits" means.
+
+### Joining the three
 
 | You want | Which diagram | Components |
 |---|---|---|
@@ -141,6 +167,7 @@ Two diagrams, read in order: **what is inside one phone, then how several machin
 | **Phone drives another machine** (ops, dispatch) | Diagram 2, outbound | EasyTier + SSH / agent protocol |
 | **Another machine uses the phone's model quota** | Diagram 2, inbound | EasyTier + gateway :<gw-a> / :<gw-b> |
 | **Phone and desktop on one long job** | both | Diagram 1 for judgment, Diagram 2 for compute |
+| **Two resident instances calling each other's tools** | Diagram 3 | overlay + SSH + task channel + MCP bridge |
 
 ### Layer responsibilities
 
@@ -198,6 +225,8 @@ The model gateway started dropping streams. The AI traced the root cause: an ups
 - **Parallel operation on a virtual display** — you scroll videos or play a game on the main screen while the agent orders food on the secondary one; the two never interfere (detailed in the next section)
 - **A virtual display as a debug sandbox** — hooks, traffic capture and analysis run on the secondary screen while the main one stays yours; a crash does not disturb what you were doing
 - **Multi-device harness dispatch** — several machines each run an agent; a job is handed over and the result comes back, **without requiring the same LAN**
+- **Remote compute** — builds the phone cannot hold go to the desktop, and the artefacts come back for verification: the phone judges, the desktop produces
+- **Distributed agent interlink and MCP** — two resident instances call each other's tools (GPU, builds, captures), and a broken link comes back by itself
 
 ---
 
@@ -395,6 +424,8 @@ am force-stop <pkg>        # take it back immediately
 ## The virtual display as a debug sandbox
 
 Ordering food is the entry-level example. The real value is this: **debugging an app and using the phone become two separate activities.**
+
+**The boundary comes first: everything in this chapter happens on devices and apps you own or are explicitly authorised to test — your own builds, your own accounts.**
 
 ### Why the virtual display is the right place
 
@@ -752,6 +783,60 @@ desktop (compute)
 
 **There is no centre.** Use whoever is online, whichever account quota fits better — elasticity from an overlay plus multiple gateways, not from one machine being more powerful.
 
+### Where the gateway lives: router or phone
+
+The previous section said "whichever node is online, its gateway is usable". So where should the **first gateway** live? Both candidates work — the router and the phone are usually the only two boxes in a home that stay on around the clock. The choice is not taste; it is four constraints.
+
+#### Four constraints
+
+| # | Constraint | Router | Phone |
+|---|---|---|---|
+| 1 | **uptime and power** | always on, 5–15 W for the whole box | always charging or carried by a big battery; milliwatts at idle |
+| 2 | **headroom** | older units: 128–256 MB, single-core MIPS/ARM — no room for a Node runtime; recent units with ARM64 and 512 MB+ run containers | 8–16 GB, several GB free after daily use |
+| 3 | **maintainability** | runtime and dependencies capped by vendor firmware; Node/Python versions years behind | full apt/npm inside the chroot; install anything |
+| 4 | **power-loss recovery** | self-starts when power returns, if you configure it | brought up by the boot list; tens of seconds slower |
+
+#### Why this setup hosts it on the phone
+
+To be honest: **not because a phone makes a better gateway, but because this router is too old.** Its remaining memory cannot hold a resident process of a few tens of MB — it gets reclaimed on start, or there is no runtime that runs at all. Hosting on the phone is a **choice forced by hardware**, not a virtue of the form factor.
+
+Measured cost on the phone side:
+
+| Item | Reading |
+|---|---|
+| gateway RSS | tens of MB |
+| idle CPU | < 1%, wakes per request |
+| whole-device idle | milliwatts (see the power section) |
+| role of the battery | a built-in UPS: short outages do not drop the service |
+
+The costs, equally honestly:
+
+| Cost | Note |
+|---|---|
+| downtime while maintaining | reboots and upgrades take it offline; callers must retry |
+| battery at full charge | permanent charging ages the cell; plan cooling and charging policy |
+| coupled maintenance | one upgrade cadence shared with the phone; they break together |
+| heat under load | sustained concurrency warms it up; cap concurrency and log volume |
+
+#### When to move it to the router
+
+- more devices at home: the gateway turns from an accessory of one machine into a shared account for the household
+- the phone will be offline for long stretches
+- a recent router or soft-router: ARM64, 512 MB–2 GB, runs containers or native binaries
+
+**Migration checklist, zero client changes:**
+
+1. keep the **same virtual address and the same port** on the new host — that is what spares every client a config edit
+2. install the runtime, import accounts and config (back up redacted copies first)
+3. run both for 24 hours, comparing success rate and latency
+4. switch client DNS/records, keep the old host for a week as rollback
+5. fix the rollback trigger in advance: rising error rate or doubled first-token latency means switch back
+
+#### The conclusion
+
+"Router or phone" is not a matter of taste — it is a function of four constraints. **The router wins on uptime and network position; the phone wins on headroom and tooling.** This particular router loses both, so the gateway lives on the phone here; replace the router and the same configuration moves over wholesale, with no client edits.
+
+
 ---
 ## Cooperating with a desktop agent
 
@@ -835,6 +920,8 @@ The architecture diagram has a "desktop DSH" node. This section expands it: **it
 
 **Parts of this section come from records rather than live measurement** — the machine was powered off at writing time. Anything unverified is marked.
 
+#### Hardware and OS form
+
 | Item | Value |
 |---|---|
 | Host | Windows PC |
@@ -845,10 +932,14 @@ The architecture diagram has a "desktop DSH" node. This section expands it: **it
 
 **Division of labour**: Ghidra and the toolchain run far faster on x86_64 than arm64 — heavy work goes here; judgment and always-with-you presence stay with the phone.
 
+#### What lives inside
+
 - **DSH (the same harness)**: the same profile and plugin set; the memory system is the same three tiers — **each instance's memory is independent**, and important conclusions must be written back explicitly or the two diverge.
 - **An EasyTier node**: on the same overlay, fixed virtual address. The two machines SSH into each other (dedicated keys on each side); agent drives agent over the same channel.
 - **A reverse-engineering toolchain**: the x86_64 Ghidra and jadx. It runs on arm64 too, but big analysis jobs finish faster here.
 - **Full compile capability**: the phone side verifies; the desktop side produces.
+
+#### Autostart and keep-alive: same shape, different means
 
 **Same problem, different trigger**: a WSL instance is not always on — Windows suspends the idle VM, at which point every connection drops and the node "disappears" from the overlay. On the phone the enemy is terminal closure killing the mount namespace; here it is host idle reclaiming the whole VM.
 
@@ -861,15 +952,15 @@ WSL has systemd of its own, so services autostart via ordinary units — **unlik
 
 **The keep-alive contrast**: the phone needs a `setsid + sleep infinity` holder; the desktop needs no equivalent — but **both sides share the same key discipline**: dedicated keys never leave their machine, and `authorized_keys` pins the source address.
 
+#### How it cooperates with the phone
+
 | Direction | What |
 |---|---|
 | Phone → desktop | dispatch long jobs: large-file reverse engineering, batch compiles, index builds |
 | Desktop → phone | route code through the phone gateway's model quota (accounts live on the phone) |
 | Both ways | file transfer (scp, no third party); agent protocols driving each other |
 
-| Phone → desktop | dispatch long jobs: large-file reverse engineering, batch compiles, index builds |
-| Desktop → phone | route code through the phone gateway's model quota (accounts live on the phone) |
-| Both ways | file transfer (scp, no third party); agent protocols driving each other |
+#### Status transparency
 
 **The machine's state at writing: powered off, unreachable.** That is itself what a multi-instance form factor really looks like — nodes come and go, and the point of the overlay is that **a node rejoins automatically when online and bothers nobody when offline**. The phone's memory holds this machine's address and role; once it boots and joins, everything continues.
 
@@ -976,7 +1067,7 @@ Dispatch again (same thread) → far side executes → receipt
 |---|---|---|
 | write permission for incoming tasks | restricted write | not full disk; LAN and internet can each carry their own preset — own the cost of widening |
 | pairing | off | when on, both ends share a code and mismatched requests are rejected outright |
-| strength of the pairing code | — | it travels in a plaintext header: it stops a stranger who stumbles onto you, **not packet sniffing on the same segment** |
+| strength of the pairing code | — | plaintext header: it stops a stranger who stumbles onto you; over the overlay the whole link is encrypted, **and only on a bare LAN segment does it fail to stop sniffing** |
 | corrupted state file | pairing forced on | unreadable state tightens the gate instead of quietly opening it |
 | one-click shutdown | — | LAN and internet modes can be stopped separately, effective immediately and persisted |
 
@@ -1003,11 +1094,353 @@ Dispatch again (same thread) → far side executes → receipt
 - **Two sections back (remote control)**: a human reaches devices — network layer plus SSH.
 - **Previous section (cooperating with a desktop agent)**: the idea of agent-to-agent, still at the level of intent.
 - **This section**: turns that intent into machinery — discovery, crossing networks, dispatch, return, record.
-- **Next section (host coexistence)**: back to one machine, on how all of this coexists with a daily phone.
+- **Next section (distributed agent interlink)**: the four channels between two resident instances — overlay, SSH and forwards, task channel, MCP bridge.
 
 Set the network up once and you get three things: **a human can log in, agents can connect, tasks can be handed over.** Which is also why "multi-device" is not about bolting machines together — it is about **letting each keep its own judgement and exchanging only results when needed**.
 
 ---
+
+## Distributed agent interlink: remote compute, four channels and an MCP bridge
+
+The last two sections covered how a human reaches another machine and how tasks get dispatched. This section fills in the layer underneath: **what is actually strung between two instances that both stay resident.** Call the phone-side instance **C** and the desktop-side one **W**. Neither is the master — C wins on being present, seeing, tapping and judging; W wins on compute, GPU and large files. Either can call the other's tools, and direction is decided by the task at hand.
+
+### Why "both resident" changes the nature of it
+
+| Setup | How failure is handled | Consequence |
+|---|---|---|
+| connect occasionally | retry some other time | the link is a resource, not infrastructure |
+| both resident | it must come back by itself, semantics unchanged | the link becomes infrastructure: stable addresses, self-healing, observable |
+
+**The design goal therefore shifts from "it connects" to "it comes back by itself".** Each of the four channels below carries its own reconnect and liveness checks; none needs a human to poke it.
+
+### Layered detail: Diagram 3 expanded
+
+```
+C · phone (Android + Ubuntu chroot)
+├─ entry   local DSH :3080 (home screen / tile / capsule); to see W's panel → local :<fwd-b> (loopback only, forwards to W:3080)
+├─ tools   MCP server :<mcp-port> (tun only) · capture / input / files / shell / sensors
+├─ tasks   mesh channel :<mesh-port> (token header) · dispatch / threads / results / log
+├─ models  gateway :<gw-a> :<gw-b>
+├─ memory  runtime / documents / long-term store
+└─ keepers boot list → watchdog 60s → forward keeper (flock + backoff)
+                 │
+                 │  EasyTier overlay (node-to-node encryption · hole punching / relay)
+                 │  10.<a>.<b>.<c>  ⇄  10.<a>.<b>.<w>
+                 │
+W · desktop (Windows + WSL2)
+├─ entry   local DSH :3080; to see C's panel → local :<fwd-a> (loopback only, forwards to C:3080)
+├─ tools   MCP server :<mcp-port> (tun only) · builds / GPU / large files / transcode
+├─ tasks   mesh channel :<mesh-port> (token header)
+├─ access  sshd :<ssh-port> (key auth · source-restricted)
+├─ memory  three tiers (independent of C)
+└─ keepers systemd · no idle suspension · mirrored network
+```
+
+**These are not four competing designs but four capabilities on one link.** Without 1, the other three have no addresses to speak of. Without 2, a human cannot get in when something breaks. Without 3, every task has to be typed step by step. Without 4, anything that needs one specific capability on the far side turns into a bespoke script.
+
+### What each channel is for
+
+| # | Channel | Carrier | Typical port | Auth | On loss |
+|---|---|---|---|---|---|
+| ① | overlay | an L3 virtual subnet | — | the overlay's own node keys | keeper reconnects with backoff |
+| ② | SSH and forwards | human login, console forwarding | `:<ssh-port>` · `:<fwd-a>` · `:<fwd-b>` | one key per side, source-restricted | forward keeper reconnects |
+| ③ | task channel | dispatch, threads, results, logs | `:<mesh-port>` | `X-Dsh-Mesh-Token` | queue or fail explicitly |
+| ④ | MCP bridge | `tools/list` · `tools/call` · file download | `:<mcp-port>` | the same token | fail loudly, never silently downgrade |
+
+### Channel 1 · a stable address first
+
+The first thing to die in cross-machine designs is not a service but an address. WiFi switches, DHCP renewals and WSL restarts all invalidate "the IP from last time". There is exactly one fix: **let the overlay hand out the address, not the LAN.**
+
+- every node joins one network and gets a fixed virtual IPv4 that survives physical network changes
+- nodes address each other by name; no hard-coded IP in configs
+- nodes come and go without affecting the others: W powers off, C keeps working, only that channel drops
+- liveness means "virtual address reachable and port answering", not "I saw it earlier"
+
+**When the address drifts anyway.** On start, the process reads the IPv4 **fresh** from a named interface, binds it if found, and falls back to loopback otherwise — better a round that is unavailable than binding `0.0.0.0` and hoping. This rule returns in channel four, because it is the master switch for exposure.
+
+### Channel 2 · SSH: a human back door, and consoles forwarded
+
+SSH here is not just remote login; it has three jobs:
+
+1. **a human back door** — when something breaks, get in without waiting for self-healing: processes, ports, logs
+2. **console forwarding** — both web consoles bind loopback only; to see the far panel, **forward** it to local loopback instead of binding it to an interface
+3. **files and one-off commands** — small transfers and single commands that should not occupy the task channel
+
+| Item | Practice |
+|---|---|
+| listen | bind only where the virtual subnet can reach it, never the public side |
+| auth | a **dedicated** key per direction (not your everyday key); `authorized_keys` restricted by source |
+| forward ports | `:<fwd-a>` and `:<fwd-b>` bind `127.0.0.1` only, never the virtual address |
+| console | both sides bind `127.0.0.1`; reach the far console with `-L` |
+| keep-alive | a keeper holds a lock and reconnects with backoff; never tied to a terminal |
+| liveness | read `/proc/<pid>/cmdline` and `comm`, not `pgrep -f` |
+
+**Why the console must not bind a real interface.** That port drives the whole agent — it is equivalent to full control of the machine. Binding it to a subnet hands that control to anything that can reach the subnet; loopback plus a forward hands it **only to whoever holds a key and initiates the connection**. This is the least negotiable rule in the whole design.
+
+**Forwards run both ways.** C needs W's panel and W needs C's: one tunnel, one key and one keeper per direction. A reboot on either side kills only that one tunnel while the other keeps running — **bidirectional is not symmetric; the two legs are independent**.
+
+### Channel 3 · dispatching without burning context
+
+The previous section covered the machinery. Residency adds three rules:
+
+| # | Rule | Why |
+|---|---|---|
+| 1 | **reuse one thread id per job** | the far side remembers earlier rounds; round two need not restate the background |
+| 2 | **corrections, cancellations and stop-losses open a new thread** | a late cancellation inside an old thread gets read as "still valid" |
+| 3 | **payloads are capped (roughly two thousand characters)** | long descriptions get truncated and the far side executes half of it |
+
+**Rule two is the one people trip on.** A measured case here: a cancellation sent inside the old thread, and the far side kept running the original job for over half an hour before anyone noticed. **Conclusion: corrections always open a new thread, whose first line is "the previous thread is void, stop executing it".**
+
+**Do not squeeze large payloads through the task channel.** It is for instructions and results; gigabyte artefacts go through the file endpoint (channel four) or `rsync`, otherwise they are either truncated or they eat the far side's memory.
+
+### When the phone cannot hold the build
+
+This is not "casually borrowing the desktop" — it is the hardest requirement of the whole form factor: **the phone can judge and verify, but large builds are not its job.** Peak memory, all-core throughput, thermal ceiling, sustained writes: the phone loses at least three of the four.
+
+| Task | Feasible on the phone | Real bottleneck | On the desktop |
+|---|---|---|---|
+| large C/C++ (kernel, native libs, AOSP modules) | no | 20 GB-class peaks, hours of all-core work | 30–90 min |
+| multi-module JVM (Gradle) | barely, and it throttles | the build daemon alone eats 3 GB+ | 5–15 min |
+| Rust and cross builds | runs, slowly | dependency downloads and build caches | 2–10 min |
+| large-file reverse engineering | ~1.5 h and it gets hot | heap size and CPU time | much faster |
+| transcoding, batch images | runs, struggles | no usable hardware encode path | GPU-accelerated |
+| GB-scale artefacts | storage and write endurance both count | sustained write amplification | disks are cheap |
+
+**Three triggers — any one of them means dispatch:**
+
+1. **peak memory above what the phone has free** — not "slow", but "it never finishes"
+2. **longer than ten minutes while you need the phone** — thermal throttling turns ten minutes into forty
+3. **artefacts larger than free storage** — if it does not fit, it does not fit
+
+#### The dispatch template
+
+```
+Goal:    what to build, and which directory the artefacts go to
+Env:     which toolchain, which version, which environment variables
+Limits:  write only under /work/<job>; leave existing projects and global caches alone
+Accept:  return exit code + artefact list (path, size, hash) + last 100 log lines
+Failure: paste the first 200 lines of the raw error; do not change dependencies or downgrade
+```
+
+The two lines people drop are **acceptance** and **failure**. The consequences are concrete: the far side "finished" but you never got the artefact path; or it failed, changed a dependency on its own, and the second run is not the version you think it is. **Dispatch is not a wish — it is a commission with acceptance criteria.**
+
+#### The full path: one remote build
+
+```
+C decides: not enough memory here, dispatch it
+  ▼  dispatch (a thread + the four-part template)
+W receives → starts the build itself → fails once → retries → succeeds
+  ▼  returns: exit 0 · artefact /work/job-1203/out.tar · 12.4 MB · sha256:…
+C downloads via the file endpoint in chunks → checks size and hash → diffs against the last artefact
+  ▼  you: "install it and see"
+C pushes the artefact into the phone-side test setup → runs a smoke test → passes
+  ▼  conclusion goes to memory: how this build was made, which step bit us
+```
+
+**Note two things:** artefacts **never travel through the task channel** (that is for instructions) but through the file endpoint or `rsync`; and **verification stays on the phone** — the phone is closest to the real usage, the desktop only produces.
+
+#### Why not just SSH and run it
+
+| Approach | Fits | Does not fit |
+|---|---|---|
+| direct SSH | one command, one line of output | multi-stage builds, retries, hundreds of log lines |
+| dispatch | clear goal, process can be autonomous | millisecond turnarounds, step-by-step confirmation |
+
+**Builds are naturally the second kind.** They fail, retry, produce hundreds of lines and intermediate artefacts; pulling all of that back into the phone's context trades saved compute for burned context.
+
+### Channel 4 · the MCP bridge: capability as tools
+
+#### Why this layer exists
+
+Without it, C wanting W's GPU means one bespoke script, and W wanting a screenshot from C means another. **With N capabilities on each side you get N×M scripts.** MCP collapses "what the far side can do" into one tool list: list, call, return — fixed semantics.
+
+| Side | What it exposes | Read-only or writable |
+|---|---|---|
+| C (phone) | screenshots, view tree, taps and input, file IO, shell, notifications, sensors | capture and reads are read-only; taps and writes are separate tools |
+| W (desktop) | builds, GPU inference, batch transcoding, large-file indexing, OCR | artefacts land in agreed directories, tools return paths |
+
+**Shared rule: tool names never leak local paths, and arguments carry only relative paths inside agreed directories.** The far side can change machines or directories without breaking callers.
+
+#### Binding: the tunnel interface only
+
+```
+start ─▶ read IPv4 from the interface named in MCP_BIND_IFACE
+           ├─ found ─▶ bind that address
+           └─ not found ─▶ bind 127.0.0.1 (unavailable this round, but not exposed)
+```
+
+Three prohibitions: never `0.0.0.0` (that exposes it to the physical segment and anything on the host); never a public address (the premise is no public ports at all); never "the IP from last time" (after drift, the stale value binds a dead interface and the process fails to start while looking fine).
+
+#### Auth: reuse the same token
+
+| Item | Practice |
+|---|---|
+| header | `X-Dsh-Mesh-Token: <secret>`, the same secret as the task channel |
+| link | the header is plaintext, but the link under it is encrypted by the overlay |
+| source | only nodes holding the secret; no anonymous mode |
+| rotation | after rotation, restart both keepers; old connections die |
+| audit | per call: source, tool, duration, result code |
+
+**Why not a separate credential for MCP.** A second credential is a second thing to fall out of sync; the task channel and the bridge are only ever called from inside the same virtual subnet, so **one secret plus one network** is already the minimal surface.
+
+#### One instance, one lock
+
+The bridge is single-instance. Two processes racing for one port can leave the loser looking "started" while bound to nothing, and callers then talk to a service that does not exist. Hence a file lock: `flock` on start, exit with "an instance is already running" if it fails; the lock lives and dies with the process; **do not delete the lock file while running** — deleting it lets a second instance grab the port.
+
+#### Large payloads: the file endpoint
+
+Base64 inside JSON-RPC is wrong: a third more bytes, and single-message limits truncate it. Tools therefore **return a path and a summary**, and the artefact travels over HTTP:
+
+```
+GET /file?name=<relative path>
+  ├─ path must stay inside the whitelisted directory; no absolute paths, no `..`
+  ├─ read-only; never overwrites an existing file
+  └─ oversized requests are refused with the actual size
+```
+
+**In one line: instructions over JSON, artefacts over the endpoint, never mixed.**
+
+#### Failure semantics
+
+The bridge **never degrades silently**: if the far side is unreachable, it reports "unreachable" instead of quietly doing a worse job locally. The reason is practical — **a degraded result still looks correct**, and by the time anyone notices it is already in memory and in the conclusions; cleaning that up costs far more than one explicit failure.
+
+### Repairing each other from the outside
+
+The most practical benefit of two resident instances is not compute but **redundancy**: when one side's agent will not start, the other can open the door from outside. Three preconditions — a way in (SSH), someone who knows how to start services (the boot list), and a record of what was changed (the task log).
+
+| Fault | Fixed from | How | Limit |
+|---|---|---|---|
+| chroot will not start, broken deps | W → C | log in, read the boot log, restore deps, start services | never touch Android partitions |
+| gateway dead | W → C | check process, port, upstreams; restart | needs the boot list on C |
+| forwards dead, panel unreachable | either side | kill keeper, clear lock, restart; read-only checks first | do not delete a live lock |
+| WSL suspended, node gone | C → W | wake by dispatch or SSH; check units | the Windows host must cooperate |
+| broken build deps | C → W | run a repair script over MCP or the task channel | never touch the Windows host |
+| expired token, clock drift | either side | sync clocks, rotate, restart both keepers | record the rotation time |
+
+**Four rules for repair:**
+
+1. **Read-only diagnosis first.** If three commands can tell you what is wrong, do not start by rebooting.
+2. **Fix the runtime, never the other side's data.** Restoring a dependency is fine; deleting a project is not.
+3. **Every repair leaves a record**: who, which file, which verification command, what result.
+4. **Repair scripts travel the same encrypted channel.** No third-party jump host, no temporarily opened public port — **boundaries are easiest to break during a fire, so they must be fixed in advance.**
+
+**A real sense of direction:** when the phone breaks, the desktop is the standby console; when the desktop breaks, the phone is. Both failing at once is far rarer than either, and the causes rarely match — one is an Android update, the other a Windows sleep. **That is why two resident instances beat one resident plus a pile of managed devices.**
+
+### One cross-machine tool call, end to end
+
+```
+you (phone): "run this batch of images through the desktop's GPU"
+  ▼
+C's agent: judges the local box unsuitable → picks a tool on W
+  ▼
+C ── tools/call(gpu_batch, {dir: "inbox/2026-12", out: "out/1203"}) ──▶ W:<mcp-port>
+  ▼
+W: validates token and paths → runs the GPU in its own process → writes artefacts
+  ▼
+W ── returns {count, out_dir, summary} ──▶ C
+  ▼
+C ── GET /file?name=out/1203/summary.json ──▶ W        (chunked download)
+  ▼
+C: writes the result to memory → "done, 37 duplicate groups"
+  ▼
+W: process exits, VRAM returned (started on demand, released when done)
+```
+
+**Note the last step.** A tool call is not a resident service: the GPU is held for this call only and released on exit. **The capability is resident; the occupancy is not.** Confusing the two lets one forgotten process camp on the desktop indefinitely.
+
+### Five uses of one encrypted overlay
+
+Worth spelling out separately, because this layer carries five things at once and people assume five separate stacks. **It is really five uses of one link:**
+
+| # | Use | Protocol and shape | Channel | Auth | Typical case |
+|---|---|---|---|---|---|
+| 1 | **token calls and data transfer** | HTTP JSON plus chunked download | task channel, file endpoint | `X-Dsh-Mesh-Token` | dispatch, results, GB-scale artefacts |
+| 2 | **gateway interlink** | OpenAI-compatible `/v1` | gateway port | one API key per caller | desktop uses the phone's quota; phone uses the desktop's local model |
+| 3 | **MCP mutual calls** | JSON-RPC `tools/list` · `tools/call` | MCP port | the same token | GPU, builds, capture, view tree |
+| 4 | **SSH both ways** | SSH and forwards | `:<ssh-port>` | one key per direction | troubleshooting, one-off commands, console forwarding |
+| 5 | **mutual repair** | a mix of 1 and 4 | SSH and the task channel | keys plus token | one side down, the other fixes it |
+
+#### What encryption and traversal each cover
+
+| Layer | Solves | Does not solve |
+|---|---|---|
+| **overlay** | NAT traversal (hole punching, relay on failure), link encryption between nodes, fixed virtual addresses | who may call a port — that is the application layer |
+| **application** | tokens, keys, source restriction, binding the tunnel interface only | link-level interception — that is the network layer |
+
+**Two sentences worth keeping: encryption is not authorisation, and hole punching is not a public port.** The overlay solves reachability; token and keys decide permission; binding decides exposure (tunnel interface only — never `0.0.0.0`, never the public side).
+
+#### Why not port forwarding
+
+| Approach | Exposure | Failure mode |
+|---|---|---|
+| public IP plus port forwarding | the whole internet can try; scanners try daily | one weak credential is a breach |
+| third-party tunnel service | traffic crosses someone else's box | the vendor shuts down, throttles, or gets blocked |
+| overlay plus app-layer auth | only nodes with keys can reach | a node drops, reconnects, resumes |
+
+**The third row is not a safer port forward; it changes the premise: the network boundary is no longer assumed trustworthy.** Every connection passes auth, every service binds only what it should, and the whole mesh can be switched off in one move — none of which port forwarding allows.
+
+#### In one line
+
+**Traversal finds the way, encryption hides the road, tokens and keys check the password at the door, and binding decides which wall the door is on.** Four jobs, four owners; drop one and the interlink no longer holds.
+
+### Disconnects, reboots, address drift
+
+| Fault | Symptom | Recovery | Verify |
+|---|---|---|---|
+| overlay down | virtual address unreachable | keeper reconnects, backoff 5 s to 5 min | `ping <virtual-ip>`, then the node list |
+| tunnel down | local forward port dead | keeper reconnects; keys untouched | local `curl` returns the far page |
+| bridge exited | `tools/call` gets connection refused | supervisor restarts it; flock prevents doubles | port bound to the tunnel address, not `0.0.0.0` |
+| far side reboots | total outage for a while | boot list brings services up; callers retry | thread intact, old results fetchable |
+| address drift | process up, bound wrong | read the interface address at start, fall back to loopback | `ss -lntp` shows the bound address |
+
+**Boot order does not matter.** Either side first: the early one waits, and once the other is up it becomes reachable. **Order independence is a hard requirement** — anything that needs "start this one first" is not infrastructure.
+
+### Port map and self-check
+
+```sh
+# 1. overlay: nodes present, addresses right
+easytier-cli node | grep -E '<c-name>|<w-name>'
+
+# 2. exposure: MCP and task ports appear on the tunnel address only
+ss -lntp | grep -E ':(<mcp-port>|<mesh-port>)'
+#    expect 10.<a>.<b>.<c>:<mcp-port> ... not 0.0.0.0 or *:<mcp-port>
+
+# 3. auth: no token must be rejected
+curl -s -o /dev/null -w '%{http_code}\n' http://10.<a>.<b>.<w>:<mcp-port>/tools/list
+#    expect 401
+
+# 4. tool list: with the token it lists
+curl -s -H "X-Dsh-Mesh-Token: <secret>" http://10.<a>.<b>.<w>:<mcp-port>/tools/list | head
+
+# 5. single instance: exactly one process holds the lock
+ls -l /run/<bridge>.lock && ps -o pid,args -p "$(cat /run/<bridge>.lock)"
+#    if the lock file carries no pid, look the owner up with fuser or ss -lntp
+```
+
+**Endpoint paths depend on your implementation** — `/tools/list` above is illustrative; use whatever path you actually expose. The criterion is "401 without a token, 200 with one", not the path name.
+
+**The point of the checklist is not the run itself but having evidence next time something breaks.** These five lines cover every layer; whichever fails localises the fault.
+
+### Boundaries and discipline
+
+| Item | Default | Note |
+|---|---|---|
+| own devices only | hard | this mesh holds only your phone, desktop and server |
+| anonymous calls | none | both channels share one token; there is no no-auth switch |
+| writable tools | explicit names | reads and captures are separate tools; a write is visible before it is called |
+| large payloads | file endpoint | whitelisted directories only, no absolute paths, no `..` |
+| consequential actions | left to the human | deleting data, editing system config, touching production services must carry "stop and ask" in the instruction |
+
+**Three hard rules:** capability is shared, authority is not; any broken channel must fail loudly rather than improvise; and the bridge never touches the public internet, never binds `0.0.0.0`, and never runs without auth — no exceptions, no "temporarily open" loophole.
+
+### How it fits
+
+- **Two sections back (remote control)**: a human reaches devices — network plus SSH. This section extends it to both directions.
+- **Previous section (multi-device cooperation)**: how a task is handed over. This section adds how a capability is called directly.
+- **This section**: per-channel reconnect, binding, auth and failure semantics — turning "it connects" into "it is dependable".
+- **Next section (host coexistence)**: back to one machine, on how all of this coexists with a daily phone without fighting it.
+
+Set the link up once and you get four things: **stable addresses, a human back door, a task channel, and a tool bridge.** The difference between a demo and infrastructure is exactly the four columns above — binding, auth, single instance, and failure semantics.
 
 ## Host coexistence design
 
@@ -1048,6 +1481,7 @@ Read directly from the battery interface (8300 mAh, 100% health):
 
 - **Before coexistence tuning**, some finance apps may refuse to start. The three decisions in §4 exist to address exactly this; once done, they work normally — but results vary by model, OS version and app version. **Verify yourself** before relying on it for daily use
 - Maintenance is yours: kernel compatibility, dependency governance, memory reclamation
+- A second resident instance means a second upgrade path, key set and token rotation; the cross-machine link adds failure surface, so self-checks and logs are not optional
 - Rarity means no StackOverflow answers — you debug everything yourself
 - **It is a device that can brick.** Keep it off your daily driver, and rehearse the recovery chain on the spare unit first
 
@@ -1846,7 +2280,11 @@ If the holder is gone while 3080 still listens, your chroot is still riding on s
 
 **Why not a PC?**
 
-Form-factor freedom: orchestrate when compute is short, remote in when the screen is small. The host in your pocket is more often present than the one on your desk.
+It is not either/or. The phone handles presence, judgement and confirmation; **heavy work goes to the desktop** — builds, compilation, GPU inference, batch jobs — and the artefacts come back for verification. Two resident instances calling each other's tools are covered in "Distributed agent interlink".
+
+**What has to be strung between two machines?**
+
+An encrypted overlay plus four channels: the task channel (dispatch and return), the MCP bridge (capabilities as tools), SSH (a human back door, consoles forwarded), and port forwards. Plus two rules: bind the tunnel interface only, and connect only your own devices.
 
 **How is this different from commercial "AI phones"?**
 
